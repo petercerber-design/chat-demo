@@ -120,7 +120,7 @@ export const en = {
     'Number of web pages returned by smart search: 10, 20, 30, 40, or 50 (default 30).',
   settingsModelZhipuWebFetch: 'Web fetch (web_fetch)',
   settingsModelZhipuWebFetchDescription:
-    'When a message contains links, fetch their content with the Zhipu reader API and add it to the context. Up to 3 links per message.',
+    'When a message contains links, fetch their content with the Zhipu reader API and add it to the context. Up to 10 links per message.',
   settingsModelZhipuWebFetchOn: 'On',
   settingsModelZhipuWebFetchOff: 'Off',
   settingsModelGroupCommon: 'Common',

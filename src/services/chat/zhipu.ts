@@ -25,9 +25,9 @@ const webFetchSection = (page: WebFetchPage) =>
   `[网页：${page.title}] ${page.url}\n${page.content}`
 
 /** 单条提问最多读取的链接数 */
-const MAX_WEB_FETCH_URLS = 3
+const MAX_WEB_FETCH_URLS = 10
 
-/** 从提问文本中提取 http(s) 链接，去重并去掉结尾标点，最多读取 3 个 */
+/** 从提问文本中提取 http(s) 链接，去重并去掉结尾标点，最多读取 10 个 */
 export const extractUrls = (text: string): string[] => {
   // 只接受 URL 常用字符，避免把后面的中文、顿号等一并吞进链接
   const matches = text.match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g) ?? []

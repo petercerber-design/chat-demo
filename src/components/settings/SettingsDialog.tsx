@@ -61,7 +61,7 @@ import { closeSettings, useSettingsDialog, type SettingsSection } from './settin
 import styles from './Settings.module.css'
 
 /**
- * 设置弹窗：分「通用设置」（主题、语言、朗读音色、位置）、「模型设置」（请求参数与缓存 / 重试策略）
+ * 设置弹窗：分「模型设置」（请求参数与缓存 / 重试策略）、「通用设置」（主题、语言、朗读音色、位置）
  * 与「数据管理」（API Key、导入、导出、删除）。
  * 桌面端为居中弹窗、左侧导航；移动端为底部弹层、导航横排在内容上方
  */
@@ -72,14 +72,14 @@ export const SettingsDialog = () => {
 
 const sections: { value: SettingsSection; label: TranslationKey; icon: ReactNode }[] = [
   {
-    value: 'general',
-    label: 'settingDialogAsideGeneralOptionLabel',
-    icon: <IconSettingsOutline16 />,
-  },
-  {
     value: 'model',
     label: 'settingDialogAsideModelOptionLabel',
     icon: <IconModelOutline16 />,
+  },
+  {
+    value: 'general',
+    label: 'settingDialogAsideGeneralOptionLabel',
+    icon: <IconSettingsOutline16 />,
   },
   { value: 'data', label: 'settingDialogAsideDataOptionLabel', icon: <IconDataOutline16 /> },
 ]

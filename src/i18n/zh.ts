@@ -115,7 +115,7 @@ export const zh = {
     '智能搜索单次返回的网页条数，可选 10、20、30、40、50，默认 30。',
   settingsModelZhipuWebFetch: '网页读取（web_fetch）',
   settingsModelZhipuWebFetchDescription:
-    '提问中包含链接时，调用智谱网页阅读接口抓取正文并加入上下文；单条提问最多读取 3 个链接。',
+    '提问中包含链接时，调用智谱网页阅读接口抓取正文并加入上下文；单条提问最多读取 10 个链接。',
   settingsModelZhipuWebFetchOn: '开启',
   settingsModelZhipuWebFetchOff: '关闭',
   settingsModelGroupCommon: '通用设置',
