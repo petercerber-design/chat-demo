@@ -5,8 +5,9 @@ import { isUploadImageOversized } from '../utils/resizeUploadImage.js'
 import { uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
 import type { FilePurpose } from './api/types.js'
-import { parseZhipuFile } from './api/zhipu.js'
+import { createZhipuParseTask, waitZhipuParseResult } from './api/zhipu.js'
 import type { ModelProvider } from './chat/models.js'
+import { getModelConfig } from './chat/config.js'
 import { loadFile } from './chat/db.js'
 import type { FileAttachment } from './chat/types.js'
 import { ACCEPT_FILE_EXTS } from './uploadExts.js'
@@ -42,7 +43,7 @@ export const getUploadPurpose = (name: string, isImage: boolean): FilePurpose | 
   return LAYOUT_RECOGNITION_EXTS.has(getFileExt(name)) ? 'rich_layout_recognition' : 'user_data'
 }
 
-/** 智谱同步解析支持的格式；其余文件在本地按 UTF-8 文本读取 */
+/** 智谱异步解析支持的格式；其余文件在本地按 UTF-8 文本读取 */
 const ZHIPU_PARSER_EXTS = new Set([
   'pdf',
   'doc',
@@ -70,7 +71,7 @@ const ZHIPU_SMALL_EXTS = new Set(['md', 'txt', 'xls', 'xlsx', 'csv'])
 const needsZhipuParsing = (name: string, isImage: boolean) =>
   isImage || ZHIPU_PARSER_EXTS.has(getFileExt(name))
 
-/** 智谱同步解析：Office/PDF ≤100MB，文本与表格 ≤10MB，图片及其他 ≤20MB */
+/** 智谱解析的文件大小上限（按 Prime 服务的限制）：Office/PDF ≤100MB，文本与表格 ≤10MB，图片及其他 ≤20MB */
 const getZhipuMaxSizeMB = (file: File) => {
   const ext = getFileExt(file.name)
   if (ZHIPU_OFFICE_EXTS.has(ext)) {
@@ -165,10 +166,16 @@ const next = () => {
   }
 }
 
-/** 一次附件上传的结果：DeepSeek 为 Files API 的 file_id；智谱只有解析文本 */
+/** 一次附件上传的结果：DeepSeek 为 Files API 的 file_id；智谱为异步解析出的纯文本 */
 export type UploadedFile = { serverId: string | null; text?: string }
 
-/** DeepSeek：图片先缩放后按 purpose 上传；智谱：文档/图片交给同步解析，其余按本地文本读取 */
+/**
+ * 上传分两步：uploadWithProvider 完成上传或创建解析任务，
+ * 解析任务在让出上传名额后再轮询结果，避免长时间占用并发队列。
+ */
+type UploadStep = { file: UploadedFile } | { parseTaskId: string }
+
+/** DeepSeek：图片先缩放后按 purpose 上传；智谱：文档/图片创建异步解析任务，其余按本地文本读取 */
 const uploadWithProvider = async (
   provider: ModelProvider,
   apiKey: string,
@@ -176,17 +183,22 @@ const uploadWithProvider = async (
   name: string,
   isImage: boolean,
   signal: AbortSignal
-): Promise<UploadedFile> => {
+): Promise<UploadStep> => {
   if (provider === 'zhipu') {
     if (needsZhipuParsing(name, isImage)) {
-      const parsed = await parseZhipuFile(apiKey, file, signal)
-      return { serverId: null, text: parsed.text }
+      const taskId = await createZhipuParseTask(
+        apiKey,
+        file,
+        getModelConfig().zhipuParseTool,
+        signal
+      )
+      return { parseTaskId: taskId }
     }
     signal.throwIfAborted()
-    return { serverId: null, text: await file.text() }
+    return { file: { serverId: null, text: await file.text() } }
   }
   const object = await uploadFile(apiKey, file, getUploadPurpose(name, isImage), signal)
-  return { serverId: object.id }
+  return { file: { serverId: object.id } }
 }
 
 /** 排队上传，最多同时上传 MAX_CONCURRENT 个；排队期间中止的任务不会发出请求 */
@@ -206,7 +218,16 @@ const enqueueUpload = (
       }
       try {
         const body = file instanceof File ? file : new File([file], name, { type: file.type })
-        resolve(await uploadWithProvider(provider, apiKey, body, name, isImage, signal))
+        const step = await uploadWithProvider(provider, apiKey, body, name, isImage, signal)
+        if ('file' in step) {
+          resolve(step.file)
+          return
+        }
+        // 智谱解析是异步的：任务创建完就让出名额，等待解析结果期间不再占用上传队列
+        void waitZhipuParseResult(apiKey, step.parseTaskId, signal).then(
+          (parsed) => resolve({ serverId: null, text: parsed.text }),
+          reject
+        )
       } catch (error) {
         reject(error)
       }

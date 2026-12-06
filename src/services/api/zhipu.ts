@@ -1,3 +1,4 @@
+import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { ApiError, request } from './client.js'
 import { readServerSentEvents } from './sse.js'
 import {
@@ -11,7 +12,7 @@ import {
 /**
  * 智谱 OpenAI 兼容接口：
  * - 对话：POST /chat/completions（流式，SSE 以 `data: [DONE]` 结束）
- * - 文件解析：POST /files/parser/sync（prime-sync，一次返回解析文本）
+ * - 文件解析：POST /files/parser/create 创建异步解析任务，GET /files/parser/result 轮询结果
  * - 鉴权：Authorization: Bearer {API Key}
  * 默认 https://open.bigmodel.cn/api/paas/v4；本地开发可用开发服务器代理覆盖。
  */
@@ -112,9 +113,18 @@ export const verifyZhipuApiKey = async (apiKey: string, signal?: AbortSignal): P
   }
 }
 
+/** 智谱文件解析服务（异步解析的 tool_type）：prime 高精度、expert 面向 PDF、lite 免费 */
+export const ZHIPU_PARSE_TOOLS = ['prime', 'expert', 'lite'] as const
+
+export type ZhipuParseTool = (typeof ZHIPU_PARSE_TOOLS)[number]
+
+/** 异步解析的轮询间隔与最长等待时间；超过后按上传失败处理 */
+const PARSE_POLL_INTERVAL_MS = 2_000
+const PARSE_POLL_TIMEOUT_MS = 10 * 60_000
+
 export type ParsedZhipuFile = {
-  /** 解析任务 id；没有返回时为 null */
-  taskId: string | null
+  /** 文件解析任务 id */
+  taskId: string
   /** 解析出的纯文本 */
   text: string
 }
@@ -125,25 +135,8 @@ const fileType = (name: string) => {
   return dot > 0 ? name.slice(dot + 1).toUpperCase() : 'TXT'
 }
 
-/**
- * POST /files/parser/sync（prime-sync）：上传文件并同步返回解析文本。
- * 支持 PDF / Word / PPT / 表格 / 图片等；解析失败或结果为空按上传失败处理。
- */
-export const parseZhipuFile = async (
-  apiKey: string,
-  file: File,
-  signal?: AbortSignal
-): Promise<ParsedZhipuFile> => {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('tool_type', 'prime-sync')
-  form.append('file_type', fileType(file.name))
-  const response = await request(`${ZHIPU_API_ORIGIN}/files/parser/sync`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}` },
-    body: form,
-    signal,
-  })
+/** 读取 JSON 响应体；非 JSON 或非对象按协议错误处理 */
+const readJsonBody = async (response: Response) => {
   const raw = await response.text()
   let body: unknown
   try {
@@ -154,17 +147,91 @@ export const parseZhipuFile = async (
   if (!isRecord(body)) {
     throw new ApiError('protocol', raw)
   }
-  const message = typeof body.message === 'string' ? body.message : raw
-  const content = typeof body.content === 'string' ? body.content.trim() : ''
-  if (body.status !== undefined && body.status !== 'succeeded') {
-    throw new ApiError('http', message, response.status)
+  return { body, raw }
+}
+
+/** 等待一个轮询间隔；中止时立即抛出 signal 的原因 */
+const waitPollInterval = (signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(getAbortReason(signal))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, PARSE_POLL_INTERVAL_MS)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(getAbortReason(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+
+/**
+ * POST /files/parser/create（异步解析）：上传文件并创建解析任务，返回 task_id。
+ * tool 选择解析服务：prime 精度最高、expert 面向 PDF、lite 免费；解析失败按上传失败处理。
+ */
+export const createZhipuParseTask = async (
+  apiKey: string,
+  file: File,
+  tool: ZhipuParseTool,
+  signal: AbortSignal
+): Promise<string> => {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('tool_type', tool)
+  form.append('file_type', fileType(file.name))
+  const response = await request(`${ZHIPU_API_ORIGIN}/files/parser/create`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+    signal,
+  })
+  const { body, raw } = await readJsonBody(response)
+  const taskId = typeof body.task_id === 'string' ? body.task_id : ''
+  if (!taskId) {
+    throw new ApiError('http', typeof body.message === 'string' ? body.message : raw, response.status)
   }
-  if (!content) {
-    throw new ApiError('http', message || raw, response.status)
-  }
-  return {
-    taskId: typeof body.task_id === 'string' && body.task_id ? body.task_id : null,
-    text: content,
+  return taskId
+}
+
+/**
+ * GET /files/parser/result/{task_id}/text（异步解析）：轮询任务直到解析完成，返回纯文本。
+ * processing 时按间隔重试；failed、超时或结果为空按上传失败处理，中止时抛出 signal 的原因。
+ * 只取 text 格式：智谱 GLM 模型只接收文本，下载链接格式的图片结果用不到。
+ */
+export const waitZhipuParseResult = async (
+  apiKey: string,
+  taskId: string,
+  signal: AbortSignal
+): Promise<ParsedZhipuFile> => {
+  const url = `${ZHIPU_API_ORIGIN}/files/parser/result/${encodeURIComponent(taskId)}/text`
+  const deadline = Date.now() + PARSE_POLL_TIMEOUT_MS
+  for (;;) {
+    throwIfAborted(signal)
+    const response = await request(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal,
+    })
+    const { body, raw } = await readJsonBody(response)
+    const message = typeof body.message === 'string' ? body.message : raw
+    if (body.status === 'succeeded') {
+      const content = typeof body.content === 'string' ? body.content.trim() : ''
+      if (!content) {
+        throw new ApiError('http', message || raw, response.status)
+      }
+      return { taskId, text: content }
+    }
+    // 只有 processing 继续轮询；failed 与其他未知状态都按失败处理。
+    if (body.status !== 'processing') {
+      throw new ApiError('http', message || raw, response.status)
+    }
+    if (Date.now() >= deadline) {
+      throw new ApiError('interrupted', '')
+    }
+    await waitPollInterval(signal)
   }
 }
 

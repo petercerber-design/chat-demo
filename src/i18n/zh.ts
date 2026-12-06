@@ -98,6 +98,12 @@ export const zh = {
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
     '智谱 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 的采样温度（0–1，默认 0.2），值越低越稳定，越高越发散；仅影响智谱模型。',
+  settingsModelZhipuParseTool: '文件解析服务',
+  settingsModelZhipuParseToolDescription:
+    '附件的智谱异步文件解析服务：Prime 按页计费（0.12 元/页），适合复杂版式与图文混排；Expert 按页计费（0.012 元/页），只支持 PDF；Lite 当前免费、解析速度快，只返回纯文本。默认 Lite。',
+  settingsModelZhipuParseToolPrime: 'Prime（高精度）',
+  settingsModelZhipuParseToolExpert: 'Expert（PDF 专用）',
+  settingsModelZhipuParseToolLite: 'Lite（免费）',
   settingsModelReasoningEffort: '推理程度',
   settingsModelReasoningEffortDescription:
     '思考强度：max 为深度推理，high 为增强推理；DeepSeek 通过 output_config、智谱通过 reasoning_effort 生效。',

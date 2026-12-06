@@ -1,9 +1,11 @@
 import { create } from 'zustand'
 import type { ChatModel } from '../api/types.js'
 import {
+  ZHIPU_PARSE_TOOLS,
   ZHIPU_SEARCH_COUNTS,
   ZHIPU_SEARCH_ENGINES,
   type ReasoningEffort,
+  type ZhipuParseTool,
   type ZhipuSearchCount,
   type ZhipuSearchEngine,
 } from '../api/zhipu.js'
@@ -18,6 +20,8 @@ export type ModelConfig = {
   maxTokens: number
   /** 智谱 GLM 模型的采样温度（0–1，默认 0.2）；DeepSeek 请求不使用 */
   temperature: number
+  /** 智谱异步文件解析使用的服务：prime 高精度、expert 面向 PDF、lite 免费（默认） */
+  zhipuParseTool: ZhipuParseTool
   /** 推理程度：DeepSeek 的 output_config.effort 与智谱的 reasoning_effort 共用 */
   reasoningEffort: ReasoningEffort
   /** 智谱智能搜索使用的搜索引擎编码 */
@@ -37,6 +41,7 @@ const KEYS = {
   model: 'chat-demo:model',
   maxTokens: 'chat-demo:max-tokens',
   temperature: 'chat-demo:temperature',
+  zhipuParseTool: 'chat-demo:zhipu-parse-tool',
   reasoningEffort: 'chat-demo:reasoning-effort',
   zhipuSearchEngine: 'chat-demo:zhipu-search-engine',
   zhipuSearchCount: 'chat-demo:zhipu-search-count',
@@ -97,6 +102,7 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   model: 'deepseek-v4-pro',
   maxTokens: 65536,
   temperature: 0.2,
+  zhipuParseTool: 'lite',
   reasoningEffort: 'max',
   zhipuSearchEngine: 'search_std',
   zhipuSearchCount: 30,
@@ -163,6 +169,14 @@ const initialTemperature = (): number => {
 const initialReasoningEffort = (): ReasoningEffort =>
   read(KEYS.reasoningEffort) === 'high' ? 'high' : 'max'
 
+/** 文件解析服务默认 Lite，未保存过或存了非法值时回落 */
+const initialZhipuParseTool = (): ZhipuParseTool => {
+  const saved = read(KEYS.zhipuParseTool)
+  return ZHIPU_PARSE_TOOLS.includes(saved as ZhipuParseTool)
+    ? (saved as ZhipuParseTool)
+    : DEFAULT_MODEL_CONFIG.zhipuParseTool
+}
+
 const initialZhipuSearchEngine = (): ZhipuSearchEngine => {
   const saved = read(KEYS.zhipuSearchEngine)
   return ZHIPU_SEARCH_ENGINES.includes(saved as ZhipuSearchEngine)
@@ -198,6 +212,7 @@ export const useModelConfig = create<ModelConfig>(() => ({
   ),
   systemPrompt: initialSystemPrompt(),
   temperature: initialTemperature(),
+  zhipuParseTool: initialZhipuParseTool(),
   reasoningEffort: initialReasoningEffort(),
   zhipuSearchEngine: initialZhipuSearchEngine(),
   zhipuSearchCount: initialZhipuSearchCount(),
@@ -257,6 +272,11 @@ export const setTemperature = (temperature: number) => {
 export const setReasoningEffort = (reasoningEffort: ReasoningEffort) => {
   write(KEYS.reasoningEffort, reasoningEffort)
   useModelConfig.setState({ reasoningEffort })
+}
+
+export const setZhipuParseTool = (zhipuParseTool: ZhipuParseTool) => {
+  write(KEYS.zhipuParseTool, zhipuParseTool)
+  useModelConfig.setState({ zhipuParseTool })
 }
 
 export const setZhipuSearchEngine = (zhipuSearchEngine: ZhipuSearchEngine) => {

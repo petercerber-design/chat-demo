@@ -28,6 +28,7 @@ import {
   setSessionCacheLimit,
   setSystemPrompt,
   setTemperature,
+  setZhipuParseTool,
   setZhipuSearchCount,
   setZhipuSearchEngine,
   setZhipuWebFetch,
@@ -37,6 +38,7 @@ import {
 import {
   ZHIPU_SEARCH_COUNTS,
   type ReasoningEffort,
+  type ZhipuParseTool,
   type ZhipuSearchCount,
   type ZhipuSearchEngine,
 } from '../../services/api/zhipu.js'
@@ -153,6 +155,7 @@ const SettingsContent = ({
 
               <SettingGroup title={t('settingsModelGroupZhipu')} />
               <TemperatureSetting />
+              <ZhipuParseToolSetting />
               <ZhipuSearchEngineSetting />
               <ZhipuSearchCountSetting />
               <ZhipuWebFetchSetting />
@@ -463,6 +466,31 @@ const TemperatureSetting = () => {
       {...MODEL_CONFIG_LIMITS.temperature}
       step={0.1}
       onChange={setTemperature}
+    />
+  )
+}
+
+/** 智谱文件解析服务：异步解析的 tool_type；Prime 精度最高、Expert 面向 PDF、Lite 免费 */
+const ZhipuParseToolSetting = () => {
+  const t = useTranslate()
+  const zhipuParseTool = useModelConfig((state) => state.zhipuParseTool)
+  return (
+    <SettingCell
+      label={t('settingsModelZhipuParseTool')}
+      description={t('settingsModelZhipuParseToolDescription')}
+      status={null}
+      action={
+        <Select<ZhipuParseTool>
+          ariaLabel={t('settingsModelZhipuParseTool')}
+          value={zhipuParseTool}
+          options={[
+            { value: 'prime', label: t('settingsModelZhipuParseToolPrime') },
+            { value: 'expert', label: t('settingsModelZhipuParseToolExpert') },
+            { value: 'lite', label: t('settingsModelZhipuParseToolLite') },
+          ]}
+          onChange={setZhipuParseTool}
+        />
+      }
     />
   )
 }
