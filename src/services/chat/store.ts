@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import { isZhipuModel, ZHIPU_MODEL, type ChatModel, type CreateMessageRequest } from '../api/types.js'
@@ -1000,7 +1001,7 @@ const prepareFiles = async (
   const uploadsDone = new Map<string, ResolvedAttachment>()
   // 停止生成立即生效；上传本身不取消（输入框与其他消息可能共用同一任务），完成后照常写回结果
   const aborted = new Promise<never>((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    signal.addEventListener('abort', () => reject(getAbortReason(signal)), { once: true })
   })
   if (provider === 'deepseek') {
     // 旧图片超限时先清除 ID，交给下方已有的附件补传流程。
@@ -1047,7 +1048,7 @@ const prepareFiles = async (
   }
 
   const pending = new Map<string, FileAttachment>()
-  for (const [user] of getContextRounds(request.history).toReversed()) {
+  for (const [user] of getContextRounds(request.history).reverse()) {
     for (const file of user.files) {
       if (!hasAttachmentUpload(provider, file) && !uploadsDone.has(file.id) && !pending.has(file.id)) {
         pending.set(file.id, file)
@@ -1055,7 +1056,7 @@ const prepareFiles = async (
     }
   }
   for (const file of pending.values()) {
-    signal.throwIfAborted()
+    throwIfAborted(signal)
     try {
       const uploaded = await Promise.race([ensureServerId(provider, apiKey, file), aborted])
       if (uploaded) {
@@ -1068,7 +1069,7 @@ const prepareFiles = async (
         saveAttachmentUploads(sessionId, new Map([[file.id, update]]))
       }
     } catch {
-      signal.throwIfAborted()
+      throwIfAborted(signal)
     }
   }
 
