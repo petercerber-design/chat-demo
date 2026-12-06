@@ -5,14 +5,15 @@
  */
 
 /**
- * 智谱已接入的模型；GLM-5.3、GLM-5.3-Flash 与 GLM-5.3-FlashX 均只支持文本输入，且强制开启深度思考。
+ * 智谱已接入的模型；GLM-5.4、GLM-5.3、GLM-5.3-Flash 与 GLM-5.3-FlashX 均强制开启深度思考，
+ * 本应用只给它们发送文本（附件先经文件解析接口转成文本）。
  */
-export const ZHIPU_MODELS = ['glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx'] as const
+export const ZHIPU_MODELS = ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx'] as const
 
 export type ZhipuModel = (typeof ZHIPU_MODELS)[number]
 
-/** 默认智谱模型 */
-export const ZHIPU_MODEL: ZhipuModel = 'glm-5.3'
+/** 默认智谱模型：GLM-5.4 旗舰模型，1M 上下文、128K 输出 */
+export const ZHIPU_MODEL: ZhipuModel = 'glm-5.4'
 
 export const isZhipuModel = (value: string): value is ZhipuModel =>
   (ZHIPU_MODELS as readonly string[]).includes(value)

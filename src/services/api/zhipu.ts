@@ -17,7 +17,7 @@ import {
  */
 export const ZHIPU_API_ORIGIN = __ZHIPU_API_ORIGIN__
 
-/** 智谱 GLM 模型的最大输出 Token 数 */
+/** 智谱 GLM 模型的最大输出 Token 数：GLM-5.4 与 GLM-5.3 系列均为 128K */
 export const ZHIPU_MAX_OUTPUT_TOKENS = 131_072
 
 /** 智谱 GLM 模型的推理程度：max 深度推理（默认）、high 增强推理 */
@@ -64,7 +64,7 @@ export type ZhipuChatRequest = {
   messages: ZhipuMessage[]
   /** 与 OpenAI 一致，固定开启流式 */
   stream: true
-  /** GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 不支持关闭思考 */
+  /** GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 不支持关闭思考 */
   thinking: { type: 'enabled' }
   reasoning_effort: ReasoningEffort
   temperature: number

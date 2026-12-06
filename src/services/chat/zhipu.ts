@@ -98,7 +98,8 @@ export const toZhipuMessages = (
 
 /**
  * 组装智谱 OpenAI 兼容请求：
- * GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 强制开启思考（thinking.type 只能传 enabled），推理程度由 reasoning_effort 控制；
+ * GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 强制开启思考（thinking.type 只能传 enabled），
+ * 推理程度由 reasoning_effort 控制；
  * 智能搜索对应内置 web_search 工具。
  */
 export const createZhipuRequest = ({
