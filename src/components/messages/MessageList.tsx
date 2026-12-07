@@ -88,8 +88,10 @@ export const MessageList = ({
   const maxNavStart = Math.max(0, userMessageCount - NAV_VISIBLE_COUNT)
   const [navStartOverride, setNavStartOverride] = useState<number | null>(null)
   const navStart = Math.min(navStartOverride ?? maxNavStart, maxNavStart)
+  /** 列表卡片展开只由列表自身的悬停/聚焦触发；上方/下方的跳转按钮不展开列表 */
+  const [navExpanded, setNavExpanded] = useState(false)
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null)
-  const navRef = useRef<HTMLElement>(null)
+  const navRef = useRef<HTMLDivElement>(null)
   const [previousVersions, setPreviousVersions] = useState(() =>
     buildMessageVersions(session, new Map())
   )
@@ -286,12 +288,13 @@ export const MessageList = ({
     setAtBottom(scroller.scrollHeight - scroller.clientHeight < STICKY_THRESHOLD)
   }, [])
 
-  // 切换会话或消息数量变化后，重新回到最新的一批标记。
+  // 切换会话或消息数量变化后，重新回到最新的一批标记并收起卡片。
   useEffect(() => {
     setNavStartOverride(null)
+    setNavExpanded(false)
   }, [session.id, userMessageCount])
 
-  // 悬停导航条时用滚轮切换更早的标记；非 passive 才能阻止消息列表跟着滚动。
+  // 悬停导航列表时用滚轮切换更早的标记；非 passive 才能阻止消息列表跟着滚动。
   useEffect(() => {
     const nav = navRef.current
     if (isMobile || maxNavStart <= 0 || !nav) {
@@ -399,7 +402,6 @@ export const MessageList = ({
           </div>
           {isMobile || userMessages.length === 0 ? null : (
             <nav
-              ref={navRef}
               className={styles.nav}
               aria-label={t('messageNav')}
               onKeyDown={(event) => {
@@ -412,22 +414,8 @@ export const MessageList = ({
                 }
               }}
             >
+              {/* 回到顶部在上、上一个问题在下；列表展开时隐藏上/下问题按钮 */}
               <div className={styles.navControls}>
-                <Tooltip content={t('scrollToPrevQuestion')}>
-                  <button
-                    type="button"
-                    className={styles.navControl}
-                    aria-label={t('scrollToPrevQuestion')}
-                    onClick={(event) => {
-                      if (event.detail > 0) {
-                        event.currentTarget.blur()
-                      }
-                      jumpToQuestion(-1)
-                    }}
-                  >
-                    <IconChevronUpOutline14 />
-                  </button>
-                </Tooltip>
                 <Tooltip content={t('scrollToTop')}>
                   <button
                     type="button"
@@ -443,52 +431,89 @@ export const MessageList = ({
                     <IconArrowUpToLineOutline16 />
                   </button>
                 </Tooltip>
+                {navExpanded ? null : (
+                  <Tooltip content={t('scrollToPrevQuestion')}>
+                    <button
+                      type="button"
+                      className={styles.navControl}
+                      aria-label={t('scrollToPrevQuestion')}
+                      onClick={(event) => {
+                        if (event.detail > 0) {
+                          event.currentTarget.blur()
+                        }
+                        jumpToQuestion(-1)
+                      }}
+                    >
+                      <IconChevronUpOutline14 />
+                    </button>
+                  </Tooltip>
+                )}
               </div>
-              {navItems.map((message, index) => {
-                const active = message.id === activeMessageId
-                const label = toMessagePreview(message, NAV_ROW_LENGTH)
-                const tooltip = toMessagePreview(message, NAV_TOOLTIP_LENGTH)
-                return (
-                  <button
-                    key={index}
-                    type="button"
-                    className={clsx(styles.navItem, active && styles.navItemActive)}
-                    aria-label={label || t('messageNav')}
-                    aria-current={active ? 'location' : undefined}
-                    onClick={(event) => {
-                      // 鼠标点击后收起卡片；键盘操作保留焦点，便于继续用方向键切换。
-                      if (event.detail > 0) {
-                        event.currentTarget.blur()
-                      }
-                      scrollToMessage(message.id)
-                    }}
-                  >
-                    <span className={styles.navLabel}>{label}</span>
-                    <span className={styles.navIndicator} aria-hidden="true" />
-                    {tooltip ? (
-                      <span className={styles.navPreview} aria-hidden="true">
-                        {tooltip}
-                      </span>
-                    ) : null}
-                  </button>
-                )
-              })}
+              <div
+                ref={navRef}
+                className={clsx(styles.navList, navExpanded && styles.navListExpanded)}
+                onMouseEnter={() => setNavExpanded(true)}
+                onMouseLeave={() => setNavExpanded(false)}
+                onFocus={() => setNavExpanded(true)}
+                onBlur={(event) => {
+                  const next = event.relatedTarget
+                  if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+                    setNavExpanded(false)
+                  }
+                }}
+              >
+                {navItems.map((message, index) => {
+                  const active = message.id === activeMessageId
+                  const label = toMessagePreview(message, NAV_ROW_LENGTH)
+                  const tooltip = toMessagePreview(message, NAV_TOOLTIP_LENGTH)
+                  return (
+                    <button
+                      key={index}
+                      type="button"
+                      className={clsx(styles.navItem, active && styles.navItemActive)}
+                      aria-label={label || t('messageNav')}
+                      aria-current={active ? 'location' : undefined}
+                      onClick={(event) => {
+                        // 鼠标点击后收起卡片；键盘操作保留焦点，便于继续用方向键切换。
+                        if (event.detail > 0) {
+                          event.currentTarget.blur()
+                          setNavExpanded(false)
+                        }
+                        scrollToMessage(message.id)
+                      }}
+                    >
+                      <span className={styles.navLabel}>{label}</span>
+                      <span className={styles.navIndicator} aria-hidden="true" />
+                      {tooltip ? (
+                        <span className={styles.navPreview} aria-hidden="true">
+                          {tooltip}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+                {maxNavStart > 0 ? (
+                  <span className={styles.navHint}>{t('messageNavScrollHint')}</span>
+                ) : null}
+              </div>
               <div className={styles.navControls}>
-                <Tooltip content={t('scrollToNextQuestion')}>
-                  <button
-                    type="button"
-                    className={styles.navControl}
-                    aria-label={t('scrollToNextQuestion')}
-                    onClick={(event) => {
-                      if (event.detail > 0) {
-                        event.currentTarget.blur()
-                      }
-                      jumpToQuestion(1)
-                    }}
-                  >
-                    <IconChevronDownOutline14 />
-                  </button>
-                </Tooltip>
+                {navExpanded ? null : (
+                  <Tooltip content={t('scrollToNextQuestion')}>
+                    <button
+                      type="button"
+                      className={styles.navControl}
+                      aria-label={t('scrollToNextQuestion')}
+                      onClick={(event) => {
+                        if (event.detail > 0) {
+                          event.currentTarget.blur()
+                        }
+                        jumpToQuestion(1)
+                      }}
+                    >
+                      <IconChevronDownOutline14 />
+                    </button>
+                  </Tooltip>
+                )}
                 <Tooltip content={t('scrollToBottom')}>
                   <button
                     type="button"
@@ -505,9 +530,6 @@ export const MessageList = ({
                   </button>
                 </Tooltip>
               </div>
-              {maxNavStart > 0 ? (
-                <span className={styles.navHint}>{t('messageNavScrollHint')}</span>
-              ) : null}
             </nav>
           )}
         </div>

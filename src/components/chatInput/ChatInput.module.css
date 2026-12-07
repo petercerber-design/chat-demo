@@ -1,6 +1,7 @@
 .wrapper {
   --line-height: 24px;
   --input-padding-top: 12px;
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -11,7 +12,16 @@
   border-radius: 24px;
   border: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
   background: var(--dsw-specific-input-major);
+}
+
+/* 内容区负责圆角裁剪：外框不裁剪，右上角的悬浮按钮才能显示在框外 */
+.clip {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
   overflow: hidden;
+  border-radius: inherit;
 }
 
 .session {
@@ -168,18 +178,27 @@
   width: 100%;
 }
 
-/* 输入框右上角的「回到底部」按钮：仅在消息列表未在底部时出现 */
+/* 悬浮在输入框右上角外侧的「回到底部」按钮：仅在消息列表未在底部时出现 */
 .scrollToBottom {
   position: absolute;
-  top: 6px;
-  right: 8px;
+  right: 10px;
+  bottom: calc(100% + 10px);
   z-index: 2;
   display: flex;
+  border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 50%;
   background-color: var(--dsw-alias-bg-base);
   box-shadow:
     0 0 1px 0 rgba(0, 0, 0, 0.2),
-    0 2px 8px 0 rgba(0, 0, 0, 0.08);
+    0 2px 8px 0 rgba(0, 0, 0, 0.12);
+  animation: scrollToBottomIn 0.2s var(--ds-ease-in-out);
+}
+
+@keyframes scrollToBottomIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .textarea,
@@ -189,7 +208,7 @@
   width: 100%;
   min-height: calc(var(--line-height) * 2 + var(--input-padding-top));
   margin: 0;
-  padding: var(--input-padding-top) 48px 0 16px;
+  padding: var(--input-padding-top) 12px 0 16px;
   border: none;
   font: inherit;
   line-height: inherit;

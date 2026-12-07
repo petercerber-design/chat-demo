@@ -44,7 +44,7 @@
   padding-bottom: 24px;
 }
 
-/* 右侧用户消息快速导航：收起时是一列圆点，悬停展开最近 10 条消息的卡片 */
+/* 右侧用户消息快速导航：展开/收起只由列表本身（圆点区域）的悬停或聚焦触发 */
 .nav {
   position: absolute;
   top: 40%;
@@ -52,26 +52,33 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  transform: translateY(-50%);
+}
+
+/* 收起时是一列圆点，展开后显示最近 10 条消息的卡片 */
+.navList {
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  width: 22px;
+  width: 25px;
   padding: 6px 3px;
   border-radius: 12px;
-  transform: translateY(-50%);
   user-select: none;
   transition:
     width var(--ds-transition-duration) var(--ds-ease-in-out),
     padding var(--ds-transition-duration) var(--ds-ease-in-out),
     border-radius var(--ds-transition-duration) var(--ds-ease-in-out),
     background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
 
-  &:hover,
-  &:focus-within {
-    width: 360px;
-    padding: 10px;
-    border-radius: 18px;
-    background-color: var(--dsw-alias-bg-layer-2);
-    box-shadow: var(--dsw-shadow-lv3);
-  }
+.navListExpanded {
+  width: 360px;
+  padding: 10px;
+  border-radius: 18px;
+  background-color: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-shadow-lv3);
 }
 
 .navItem {
@@ -101,8 +108,7 @@
   }
 }
 
-.nav:hover .navItem,
-.nav:focus-within .navItem {
+.navListExpanded .navItem {
   gap: 16px;
   height: 36px;
   padding: 0 8px;
@@ -124,8 +130,7 @@
   transition: opacity var(--ds-transition-duration) var(--ds-ease-in-out);
 }
 
-.nav:hover .navLabel,
-.nav:focus-within .navLabel {
+.navListExpanded .navLabel {
   flex: 1 1 auto;
   width: auto;
   opacity: 1;
@@ -151,8 +156,7 @@
 }
 
 /* 展开后圆点变成短横线 */
-.nav:hover .navIndicator,
-.nav:focus-within .navIndicator {
+.navListExpanded .navIndicator {
   width: 12px;
   height: 2px;
   border-radius: 1px;
@@ -164,8 +168,7 @@
   opacity: 1;
 }
 
-.nav:hover .navItemActive .navIndicator,
-.nav:focus-within .navItemActive .navIndicator {
+.navListExpanded .navItemActive .navIndicator {
   width: 20px;
   height: 3px;
   border-radius: 2px;
@@ -224,14 +227,13 @@
     opacity var(--ds-transition-duration) var(--ds-ease-in-out);
 }
 
-.nav:hover .navHint,
-.nav:focus-within .navHint {
+.navListExpanded .navHint {
   height: 24px;
   padding-top: 4px;
   opacity: 1;
 }
 
-/* 导航条上方 / 下方的跳转按钮：收起时竖排，展开后横排 */
+/* 导航列表上方 / 下方的跳转按钮：圆形软底，直接点击不会展开列表 */
 .navControls {
   display: flex;
   flex-direction: column;
@@ -241,26 +243,19 @@
   padding: 2px 0;
 }
 
-.nav:hover .navControls,
-.nav:focus-within .navControls {
-  flex-direction: row;
-  justify-content: center;
-  gap: 24px;
-  padding: 4px 0;
-}
-
 .navControl {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: none;
   border-radius: 50%;
   outline: none;
-  background: none;
+  background-color: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 0 1px 0 rgba(0, 0, 0, 0.12);
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
   transition:
