@@ -11,6 +11,8 @@ import {
 } from '../services/chat/store.js'
 import { SearchPanel } from '../components/search/SearchPanel.js'
 import { closeSearchPanel } from '../components/search/searchPanelState.js'
+import { CompletionNotice } from '../components/messages/CompletionNotice.js'
+import { clearScrollTarget, useScrollTarget } from '../components/messages/scrollTarget.js'
 import { SessionView } from '../components/session/SessionView.js'
 import { MobileHeader } from '../components/session/MobileHeader.js'
 import { Welcome } from '../components/session/Welcome.js'
@@ -19,6 +21,7 @@ import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
+import { primeNoticeSound } from '../utils/noticeSound.js'
 import { Button } from '../components/base/Button.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
@@ -59,9 +62,22 @@ export const App = () => {
   // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
+  // 首次交互时预热提示音，回答完成时才能正常发声（键盘发送在输入框里另外预热）。
+  useEffect(() => {
+    const prime = () => primeNoticeSound()
+    window.addEventListener('pointerdown', prime, { once: true })
+    return () => window.removeEventListener('pointerdown', prime)
+  }, [])
 
   // 搜索结果面板只属于当前会话
   useEffect(closeSearchPanel, [activeId])
+  // 完成通知的跳转目标只对目标会话有效：切换失败或改选其他会话时清除
+  useEffect(() => {
+    const { target } = useScrollTarget.getState()
+    if (target && target.sessionId !== activeId) {
+      clearScrollTarget()
+    }
+  }, [activeId])
   // 切换会话时停止朗读
   useEffect(stopReadAloud, [activeId])
   // 移动端选中会话、切换布局后收起抽屉
@@ -134,6 +150,7 @@ export const App = () => {
       </div>
       <SettingsDialog />
       <Toast />
+      <CompletionNotice />
     </>
   )
 }

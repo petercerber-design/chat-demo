@@ -2,7 +2,12 @@ import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
-import { isZhipuModel, ZHIPU_MODEL, type ChatModel, type CreateMessageRequest } from '../api/types.js'
+import {
+  isZhipuModel,
+  ZHIPU_MODEL,
+  type ChatModel,
+  type CreateMessageRequest,
+} from '../api/types.js'
 import { streamZhipuMessage, readZhipuUrl } from '../api/zhipu.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
@@ -27,6 +32,7 @@ import {
   reuploadDraftAttachments,
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
+import { showCompletionNotice } from './notifications.js'
 import {
   applyEvent,
   canContinueReply,
@@ -65,6 +71,13 @@ const titleRequests = new Set<AbortController>()
 const createLocalTitle = ({ content, files }: UserMessage, limit = 40) => {
   const source = (content.trim() || files[0]?.name || '').replace(/\s+/g, ' ')
   return Array.from(source).slice(0, limit).join('')
+}
+
+/** 完成通知里展示的提问摘要：合并空白后截断；没有文字时退回附件名 */
+const toNoticePreview = ({ content, files }: UserMessage, limit = 80) => {
+  const text = (content || files.map((file) => file.name).join(', ')).replace(/\s+/g, ' ').trim()
+  const chars = Array.from(text)
+  return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : text
 }
 
 type ChatState = {
@@ -1050,7 +1063,11 @@ const prepareFiles = async (
   const pending = new Map<string, FileAttachment>()
   for (const [user] of getContextRounds(request.history).reverse()) {
     for (const file of user.files) {
-      if (!hasAttachmentUpload(provider, file) && !uploadsDone.has(file.id) && !pending.has(file.id)) {
+      if (
+        !hasAttachmentUpload(provider, file) &&
+        !uploadsDone.has(file.id) &&
+        !pending.has(file.id)
+      ) {
         pending.set(file.id, file)
       }
     }
@@ -1243,11 +1260,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                   // 会话模型属于智谱时按其发送；旧数据异常时回落到默认智谱模型
                   model: isZhipuModel(curModel) ? curModel : ZHIPU_MODEL,
                   system: systemPrompt,
-                  messages: toZhipuMessages(
-                    prepared.history,
-                    prepared.question,
-                    prepared.prefix
-                  ),
+                  messages: toZhipuMessages(prepared.history, prepared.question, prepared.prefix),
                   temperature,
                   reasoningEffort,
                   maxTokens,
@@ -1363,5 +1376,14 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       ),
     }))
     persist(sessionId)
+    // 回答正常生成完成时弹出通知并提示音；停止或失败不打扰。
+    if (reply.status === 'done' && !get().importingHistory) {
+      showCompletionNotice({
+        sessionId,
+        questionId: request.question.id,
+        replyId: reply.id,
+        preview: toNoticePreview(request.question),
+      })
+    }
   }
 }

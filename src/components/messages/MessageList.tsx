@@ -3,6 +3,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslate } from '../../i18n/index.js'
 import { useIsMobile } from '../../app/viewport.js'
 import {
+  IconArrowDownToLineOutline16,
+  IconArrowUpToLineOutline16,
+  IconChevronDownOutline14,
+  IconChevronUpOutline14,
+} from '../base/icons.js'
+import { Tooltip } from '../base/Tooltip.js'
+import {
   buildMessageVersions,
   getVisibleMessages,
   type MessageVersions,
@@ -11,7 +18,8 @@ import { selectMessageVersion } from '../../services/chat/store.js'
 import type { Message, Session, UserMessage as UserMessageType } from '../../services/chat/types.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
 import { AssistantMessage } from './AssistantMessage.js'
-import { ScrollToBottomContext } from './scrollContext.js'
+import { MessageScrollContext, ScrollToBottomContext } from './scrollContext.js'
+import { clearScrollTarget, useScrollTarget } from './scrollTarget.js'
 import { UserMessage } from './UserMessage.js'
 
 /**
@@ -93,12 +101,27 @@ export const MessageList = ({
     setPreviousVersions(versions)
   }
   const lastMessageId = messages.at(-1)?.id
+  /** 是否已在底部：不在底部时输入框显示「回到底部」按钮 */
+  const [atBottom, setAtBottom] = useState(true)
+  const scrollTarget = useScrollTarget((state) => state.target)
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current
     if (el && stickyRef.current) {
       el.scrollTop = el.scrollHeight
       scrollTopRef.current = el.scrollTop
+      setAtBottom(true)
     }
+  }, [])
+
+  /** 强制回到最新消息并恢复跟随：导航按钮与输入框的「回到底部」共用 */
+  const jumpToBottom = useCallback(() => {
+    stickyRef.current = true
+    const el = scrollRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+      scrollTopRef.current = el.scrollTop
+    }
+    setAtBottom(true)
   }, [])
 
   // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态。
@@ -167,6 +190,7 @@ export const MessageList = ({
         stickyRef.current = false
       }
       scrollTopRef.current = el.scrollTop
+      setAtBottom(nearBottom)
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
@@ -201,6 +225,66 @@ export const MessageList = ({
     },
     [maxNavStart]
   )
+
+  // 完成通知点击后定位到对应提问或回答顶部；跨会话时在消息列表挂载后生效。
+  useEffect(() => {
+    if (!scrollTarget || scrollTarget.sessionId !== session.id) {
+      return
+    }
+    const frame = requestAnimationFrame(() => {
+      const scroller = scrollRef.current
+      if (!scroller) {
+        return
+      }
+      const attribute = scrollTarget.kind === 'reply' ? 'data-reply-id' : 'data-message-id'
+      const target = scroller.querySelector<HTMLElement>(
+        `[${attribute}="${CSS.escape(scrollTarget.messageId)}"]`
+      )
+      if (target) {
+        // 跳转后不再跟随底部，避免流式内容把阅读位置拉回最新消息。
+        stickyRef.current = false
+        scroller.scrollTop +=
+          target.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top -
+          NAV_SCROLL_MARGIN
+        scrollTopRef.current = scroller.scrollTop
+        setAtBottom(
+          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICKY_THRESHOLD
+        )
+      }
+      clearScrollTarget()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [scrollTarget, session.id])
+
+  /** 跳到上一条 / 下一条用户提问；没有当前消息时从最新一条开始 */
+  const jumpToQuestion = useCallback(
+    (offset: 1 | -1) => {
+      if (userMessages.length === 0) {
+        return
+      }
+      const index = userMessages.findIndex((message) => message.id === activeMessageId)
+      const next = index === -1 ? (offset < 0 ? userMessages.length - 1 : 0) : index + offset
+      const target = userMessages[Math.min(Math.max(next, 0), userMessages.length - 1)]
+      if (target) {
+        scrollToMessage(target.id)
+      }
+    },
+    [activeMessageId, scrollToMessage, userMessages]
+  )
+
+  /** 回到最上方 */
+  const jumpToTop = useCallback(() => {
+    const scroller = scrollRef.current
+    if (!scroller) {
+      return
+    }
+    // 跳转后不再跟随底部，避免流式内容把阅读位置拉回最新消息。
+    stickyRef.current = false
+    scroller.scrollTop = 0
+    scrollTopRef.current = 0
+    setAtBottom(scroller.scrollHeight - scroller.clientHeight < STICKY_THRESHOLD)
+  }, [])
 
   // 切换会话或消息数量变化后，重新回到最新的一批标记。
   useEffect(() => {
@@ -272,92 +356,162 @@ export const MessageList = ({
   const lastIndex = messages.length - 1
   const uploadRetryId = getUploadRetryId(messages, streaming)
   const navItems = userMessages.slice(navStart, navStart + NAV_VISIBLE_COUNT)
+  const scrollControls = useMemo(
+    () => ({ atBottom, scrollToBottom: jumpToBottom }),
+    [atBottom, jumpToBottom]
+  )
   return (
     <ScrollToBottomContext.Provider value={scrollToBottom}>
-      <div className={styles.wrapper}>
-        <div ref={isMobile ? undefined : scrollRef} className={styles.container}>
-          <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
-            <div ref={contentRef} className={styles.column}>
-              {messages.map((message, index) =>
-                message.role === 'user' ? (
-                  <UserMessage
-                    key={message.id}
-                    sessionId={session.id}
-                    message={message}
-                    retryUploadId={uploadRetryId}
-                    isFirst={index === 0}
-                    isLast={index === lastIndex || index === lastIndex - 1}
-                    busy={streaming}
-                    versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                    onSelectVersion={selectVersion}
-                  />
-                ) : (
-                  <AssistantMessage
-                    key={message.id}
-                    sessionId={session.id}
-                    message={message}
-                    isLast={index === lastIndex}
-                    streaming={streaming && index === lastIndex}
-                    busy={streaming}
-                    versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                    onSelectVersion={selectVersion}
-                  />
-                )
-              )}
+      <MessageScrollContext.Provider value={scrollControls}>
+        <div className={styles.wrapper}>
+          <div ref={isMobile ? undefined : scrollRef} className={styles.container}>
+            <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
+              <div ref={contentRef} className={styles.column}>
+                {messages.map((message, index) =>
+                  message.role === 'user' ? (
+                    <UserMessage
+                      key={message.id}
+                      sessionId={session.id}
+                      message={message}
+                      retryUploadId={uploadRetryId}
+                      isFirst={index === 0}
+                      isLast={index === lastIndex || index === lastIndex - 1}
+                      busy={streaming}
+                      versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                      onSelectVersion={selectVersion}
+                    />
+                  ) : (
+                    <AssistantMessage
+                      key={message.id}
+                      sessionId={session.id}
+                      message={message}
+                      isLast={index === lastIndex}
+                      streaming={streaming && index === lastIndex}
+                      busy={streaming}
+                      versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                      onSelectVersion={selectVersion}
+                    />
+                  )
+                )}
+              </div>
             </div>
+            {footer}
           </div>
-          {footer}
+          {isMobile || userMessages.length === 0 ? null : (
+            <nav
+              ref={navRef}
+              className={styles.nav}
+              aria-label={t('messageNav')}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  shiftNavWindow(-1)
+                } else if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  shiftNavWindow(1)
+                }
+              }}
+            >
+              <div className={styles.navControls}>
+                <Tooltip content={t('scrollToPrevQuestion')}>
+                  <button
+                    type="button"
+                    className={styles.navControl}
+                    aria-label={t('scrollToPrevQuestion')}
+                    onClick={(event) => {
+                      if (event.detail > 0) {
+                        event.currentTarget.blur()
+                      }
+                      jumpToQuestion(-1)
+                    }}
+                  >
+                    <IconChevronUpOutline14 />
+                  </button>
+                </Tooltip>
+                <Tooltip content={t('scrollToTop')}>
+                  <button
+                    type="button"
+                    className={styles.navControl}
+                    aria-label={t('scrollToTop')}
+                    onClick={(event) => {
+                      if (event.detail > 0) {
+                        event.currentTarget.blur()
+                      }
+                      jumpToTop()
+                    }}
+                  >
+                    <IconArrowUpToLineOutline16 />
+                  </button>
+                </Tooltip>
+              </div>
+              {navItems.map((message, index) => {
+                const active = message.id === activeMessageId
+                const label = toMessagePreview(message, NAV_ROW_LENGTH)
+                const tooltip = toMessagePreview(message, NAV_TOOLTIP_LENGTH)
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    className={clsx(styles.navItem, active && styles.navItemActive)}
+                    aria-label={label || t('messageNav')}
+                    aria-current={active ? 'location' : undefined}
+                    onClick={(event) => {
+                      // 鼠标点击后收起卡片；键盘操作保留焦点，便于继续用方向键切换。
+                      if (event.detail > 0) {
+                        event.currentTarget.blur()
+                      }
+                      scrollToMessage(message.id)
+                    }}
+                  >
+                    <span className={styles.navLabel}>{label}</span>
+                    <span className={styles.navIndicator} aria-hidden="true" />
+                    {tooltip ? (
+                      <span className={styles.navPreview} aria-hidden="true">
+                        {tooltip}
+                      </span>
+                    ) : null}
+                  </button>
+                )
+              })}
+              <div className={styles.navControls}>
+                <Tooltip content={t('scrollToNextQuestion')}>
+                  <button
+                    type="button"
+                    className={styles.navControl}
+                    aria-label={t('scrollToNextQuestion')}
+                    onClick={(event) => {
+                      if (event.detail > 0) {
+                        event.currentTarget.blur()
+                      }
+                      jumpToQuestion(1)
+                    }}
+                  >
+                    <IconChevronDownOutline14 />
+                  </button>
+                </Tooltip>
+                <Tooltip content={t('scrollToBottom')}>
+                  <button
+                    type="button"
+                    className={styles.navControl}
+                    aria-label={t('scrollToBottom')}
+                    onClick={(event) => {
+                      if (event.detail > 0) {
+                        event.currentTarget.blur()
+                      }
+                      jumpToBottom()
+                    }}
+                  >
+                    <IconArrowDownToLineOutline16 />
+                  </button>
+                </Tooltip>
+              </div>
+              {maxNavStart > 0 ? (
+                <span className={styles.navHint}>{t('messageNavScrollHint')}</span>
+              ) : null}
+            </nav>
+          )}
         </div>
-        {isMobile || userMessages.length === 0 ? null : (
-          <nav
-            ref={navRef}
-            className={styles.nav}
-            aria-label={t('messageNav')}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowUp') {
-                event.preventDefault()
-                shiftNavWindow(-1)
-              } else if (event.key === 'ArrowDown') {
-                event.preventDefault()
-                shiftNavWindow(1)
-              }
-            }}
-          >
-            {navItems.map((message, index) => {
-              const active = message.id === activeMessageId
-              const label = toMessagePreview(message, NAV_ROW_LENGTH)
-              const tooltip = toMessagePreview(message, NAV_TOOLTIP_LENGTH)
-              return (
-                <button
-                  key={index}
-                  type="button"
-                  className={clsx(styles.navItem, active && styles.navItemActive)}
-                  aria-label={label || t('messageNav')}
-                  aria-current={active ? 'location' : undefined}
-                  onClick={(event) => {
-                    // 鼠标点击后收起卡片；键盘操作保留焦点，便于继续用方向键切换。
-                    if (event.detail > 0) {
-                      event.currentTarget.blur()
-                    }
-                    scrollToMessage(message.id)
-                  }}
-                >
-                  <span className={styles.navLabel}>{label}</span>
-                  <span className={styles.navIndicator} aria-hidden="true" />
-                  {tooltip ? (
-                    <span className={styles.navPreview} aria-hidden="true">
-                      {tooltip}
-                    </span>
-                  ) : null}
-                </button>
-              )
-            })}
-            {maxNavStart > 0 ? (
-              <span className={styles.navHint}>{t('messageNavScrollHint')}</span>
-            ) : null}
-          </nav>
-        )}
-      </div>
+      </MessageScrollContext.Provider>
     </ScrollToBottomContext.Provider>
   )
 }

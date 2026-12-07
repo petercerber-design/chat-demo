@@ -230,3 +230,49 @@
   padding-top: 4px;
   opacity: 1;
 }
+
+/* 导航条上方 / 下方的跳转按钮：收起时竖排，展开后横排 */
+.navControls {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.nav:hover .navControls,
+.nav:focus-within .navControls {
+  flex-direction: row;
+  justify-content: center;
+  gap: 24px;
+  padding: 4px 0;
+}
+
+.navControl {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  outline: none;
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  transition:
+    color var(--ds-transition-duration) var(--ds-ease-in-out),
+    background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  &:hover {
+    color: var(--dsw-alias-label-primary);
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary);
+  }
+}

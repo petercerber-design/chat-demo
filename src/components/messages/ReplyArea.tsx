@@ -65,7 +65,11 @@ export const ReplyArea = memo(function ReplyArea({
   hasResponse: boolean
 }) {
   useTranslate()
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(() => streaming)
+  // 生成中展开思考过程，任务完成后默认折叠。
+  useEffect(() => {
+    setOpen(streaming)
+  }, [streaming])
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
   if (view.steps.length === 0 && !(message.thinking && streaming)) {

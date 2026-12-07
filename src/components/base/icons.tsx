@@ -27,6 +27,16 @@ export const IconChevronRightOutline14 = () => (
   </svg>
 )
 
+export const IconChevronUpOutline14 = () => (
+  <svg width={14} height={14} viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      transform="rotate(180 7 7)"
+      d="M11.8486 5.5L11.4238 5.92383L8.69727 8.65137C8.44157 8.90706 8.21562 9.13382 8.01172 9.29785C7.79912 9.46883 7.55595 9.61756 7.25 9.66602C7.08435 9.69222 6.91565 9.69222 6.75 9.66602C6.44405 9.61756 6.20088 9.46883 5.98828 9.29785C5.78438 9.13382 5.55843 8.90706 5.30273 8.65137L2.57617 5.92383L2.15137 5.5L3 4.65137L3.42383 5.07617L6.15137 7.80273C6.42595 8.07732 6.59876 8.24849 6.74023 8.3623C6.87291 8.46904 6.92272 8.47813 6.9375 8.48047C6.97895 8.48703 7.02105 8.48703 7.0625 8.48047C7.07728 8.47813 7.12709 8.46904 7.25977 8.3623C7.40124 8.24849 7.57405 8.07732 7.84863 7.80273L10.5762 5.07617L11 4.65137L11.8486 5.5Z"
+      fill="currentColor"
+    />
+  </svg>
+)
+
 export const IconCloseFill14 = () => (
   <svg width={14} height={14} viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path
@@ -94,7 +104,6 @@ export const IconModelOutline16 = () => (
     />
   </svg>
 )
-
 
 export const IconUploadOutline14 = () => (
   <svg width={14} height={14} viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -607,4 +616,34 @@ export const IconZhipu = ({ size = 14 }: { size?: number }) => (
   </svg>
 )
 
+/** 向下箭头：滚动到底 */
+export const IconArrowDownOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M8 14L2.5 8.5L3.4 7.6L7.35 11.55V2H8.65V11.55L12.6 7.6L13.5 8.5L8 14Z"
+      fill="currentColor"
+    />
+  </svg>
+)
 
+/** 箭头到顶：回到最上方 */
+export const IconArrowUpToLineOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M2.5 2H13.5V3.4H2.5V2Z" fill="currentColor" />
+    <path
+      d="M8 4.2L13 9.2L12.1 10.1L8.65 6.65V14H7.35V6.65L3.9 10.1L3 9.2L8 4.2Z"
+      fill="currentColor"
+    />
+  </svg>
+)
+
+/** 箭头到底：回到最下方 */
+export const IconArrowDownToLineOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M2.5 12.6H13.5V14H2.5V12.6Z" fill="currentColor" />
+    <path
+      d="M8 11.8L3 6.8L3.9 5.9L7.35 9.35V2H8.65V9.35L12.1 5.9L13 6.8L8 11.8Z"
+      fill="currentColor"
+    />
+  </svg>
+)

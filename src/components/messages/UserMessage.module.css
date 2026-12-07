@@ -40,6 +40,34 @@
   word-break: break-word;
 }
 
+/* 超过 10 行（每行 24px，加上下内边距共 260px）的提问默认折叠 */
+.bubbleCollapsed {
+  max-height: 260px;
+  overflow: hidden;
+}
+
+.expandToggle {
+  margin-top: 4px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-brand-text);
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: 2px;
+  }
+}
+
 @media not all and (min-width: 440px) {
   .bubble {
     max-width: calc(100% - 68px);

@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import {
+  IconArrowDownOutline16,
   IconGlobeLanguageOutline14,
   IconPaperclipOutline16,
   IconSendOutline16,
@@ -23,7 +24,9 @@ import {
   useDrafts,
 } from '../../services/chat/drafts.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
+import { primeNoticeSound } from '../../utils/noticeSound.js'
 import { IconButton } from '../base/IconButton.js'
+import { useMessageScroll } from '../messages/scrollContext.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
@@ -45,6 +48,7 @@ export const ChatInput = memo(function ChatInput({ sessionId }: { sessionId: str
 
 const Input = ({ sessionId }: { sessionId: string | null }) => {
   const t = useTranslate()
+  const messageScroll = useMessageScroll()
   const draft = useDrafts((state) => state.drafts.get(sessionId) ?? EMPTY_DRAFT)
   const { text, attachments } = draft
   const setText = (value: string) => setDraftText(sessionId, value)
@@ -173,6 +177,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (!ensureApiKey(provider) || !sendMessage(sessionId)) {
       return
     }
+    // 借这次点击预热提示音，回答完成时才能正常发声。
+    primeNoticeSound()
     stopReadAloud()
     if (isMobile) {
       textareaRef.current?.blur()
@@ -227,6 +233,16 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         <div className={styles.mirror} aria-hidden>
           {`${text}\n`}
         </div>
+        {messageScroll.atBottom ? null : (
+          <div className={styles.scrollToBottom}>
+            <IconButton
+              size="xs"
+              icon={<IconArrowDownOutline16 />}
+              tooltip={t('scrollToBottom')}
+              onClick={messageScroll.scrollToBottom}
+            />
+          </div>
+        )}
       </div>
       <div className={styles.functionRow}>
         {/* 深度思考 / 智能搜索开关，tooltip 在按钮上方 */}

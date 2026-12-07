@@ -168,6 +168,20 @@
   width: 100%;
 }
 
+/* 输入框右上角的「回到底部」按钮：仅在消息列表未在底部时出现 */
+.scrollToBottom {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  border-radius: 50%;
+  background-color: var(--dsw-alias-bg-base);
+  box-shadow:
+    0 0 1px 0 rgba(0, 0, 0, 0.2),
+    0 2px 8px 0 rgba(0, 0, 0, 0.08);
+}
+
 .textarea,
 .mirror {
   display: block;
@@ -175,7 +189,7 @@
   width: 100%;
   min-height: calc(var(--line-height) * 2 + var(--input-padding-top));
   margin: 0;
-  padding: var(--input-padding-top) 12px 0 16px;
+  padding: var(--input-padding-top) 48px 0 16px;
   border: none;
   font: inherit;
   line-height: inherit;

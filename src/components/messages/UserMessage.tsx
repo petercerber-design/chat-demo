@@ -44,6 +44,10 @@ export const UserMessage = memo(function UserMessage({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const bubbleRef = useRef<HTMLDivElement>(null)
+  /** 提问超过 10 行时默认折叠，可展开查看全文 */
+  const [expanded, setExpanded] = useState(false)
+  const [collapsible, setCollapsible] = useState(false)
   const isMobile = useIsMobile()
   const canSend = !busy && (draft.trim() !== '' || message.files.length > 0)
   // 编辑提问后会按会话自己的服务商重新请求，需要对应的 API Key
@@ -59,6 +63,23 @@ export const UserMessage = memo(function UserMessage({
       textarea.style.height = `${Math.min(textarea.scrollHeight, 202)}px`
     }
   }, [editing, draft])
+
+  // 收起时限制为 10 行高度；超出 10 行才在下方显示展开按钮。
+  useLayoutEffect(() => {
+    if (expanded) {
+      return
+    }
+    const bubble = bubbleRef.current
+    if (!bubble) {
+      setCollapsible(false)
+      return
+    }
+    const measure = () => setCollapsible(bubble.scrollHeight > bubble.clientHeight + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bubble)
+    return () => observer.disconnect()
+  }, [expanded, message.content])
 
   const sendEdit = () => {
     if (canSend && ensureApiKey(provider) && editMessage(sessionId, message.id, draft.trim())) {
@@ -120,7 +141,23 @@ export const UserMessage = memo(function UserMessage({
         </div>
       ) : (
         <>
-          {message.content ? <div className={styles.bubble}>{message.content}</div> : null}
+          {message.content ? (
+            <div
+              ref={bubbleRef}
+              className={clsx(styles.bubble, !expanded && styles.bubbleCollapsed)}
+            >
+              {message.content}
+            </div>
+          ) : null}
+          {collapsible ? (
+            <button
+              type="button"
+              className={styles.expandToggle}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {t(expanded ? 'collapseMessage' : 'expandMessage')}
+            </button>
+          ) : null}
           <div className={styles.bottom}>
             <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
               {message.content ? <CopyButton text={message.content} /> : null}
