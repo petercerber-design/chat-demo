@@ -129,6 +129,14 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
       return
     }
     const rect = anchor.getBoundingClientRect()
+    /*
+     * 触发元素被隐藏（display: none，例如悬停才显示的按钮）时矩形为空，
+     * 照常摆放会把浮层送到视口左上角。此时保留上一次的位置，等触发元素
+     * 重新可见后由 ResizeObserver 再跟随。
+     */
+    if (rect.width === 0 && rect.height === 0) {
+      return
+    }
     const spaceAbove = rect.top - offset - VIEWPORT_PADDING
     const spaceBelow = window.innerHeight - rect.bottom - offset - VIEWPORT_PADDING
 

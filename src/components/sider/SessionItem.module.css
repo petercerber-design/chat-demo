@@ -58,6 +58,11 @@
   margin-left: 4px;
 }
 
+/* 菜单打开期间保持可见：触发元素若隐藏，浮层会失去锚点被摆到视口左上角 */
+.actionOpen {
+  display: flex;
+}
+
 .renameInput {
   box-sizing: border-box;
   width: 100%;
