@@ -73,6 +73,7 @@ export const zh = {
   toolFindIntro: '查找关键词',
   toolFindFailTooltip: '未查找到相关内容',
   readingLink: '正在阅读',
+  searchMissingApiKey: '未配置 DeepSeek API Key，无法调用搜索 / 抓取接口',
   commonNetworkErrorToast: '网络异常，请检查你的网络状况',
   replyInvalidApiKey: 'API Key 无效或已被删除，请更换后重试',
   replyInsufficientBalance: '账户余额不足，请充值后重试',
@@ -116,22 +117,19 @@ export const zh = {
     '思考强度：max 为深度推理，high 为增强推理；DeepSeek 通过 output_config、智谱通过 reasoning_effort 生效。',
   settingsModelReasoningEffortMax: 'max（深度推理）',
   settingsModelReasoningEffortHigh: 'high（增强推理）',
-  settingsModelZhipuSearchEngine: '搜索引擎',
-  settingsModelZhipuSearchEngineDescription:
-    '开启智能搜索时调用的智谱搜索引擎，接口要求必填；search_std 基础版、search_pro 高阶版、搜狗、夸克。',
-  settingsModelZhipuSearchStd: 'search_std（基础版）',
-  settingsModelZhipuSearchPro: 'search_pro（高阶版）',
-  settingsModelZhipuSearchSogou: 'search_pro_sogou（搜狗）',
-  settingsModelZhipuSearchQuark: 'search_pro_quark（夸克）',
-  settingsModelZhipuSearchCount: '搜索结果条数',
-  settingsModelZhipuSearchCountDescription:
-    '智能搜索单次返回的网页条数，可选 10、20、30、40、50，默认 30。',
-  settingsModelZhipuWebFetch: '网页读取（web_fetch）',
-  settingsModelZhipuWebFetchDescription:
-    '提问中包含链接时，调用智谱网页阅读接口抓取正文并加入上下文；单条提问最多读取 10 个链接。',
-  settingsModelZhipuWebFetchOn: '开启',
-  settingsModelZhipuWebFetchOff: '关闭',
+  settingsModelSearchCount: '返回条数',
+  settingsModelSearchCountDescription:
+    '适用于除 deepseek-flash 之外的所有模型：每次搜索返回的网页条数（1–50，默认 10）。条数不影响按次计费；搜索与抓取固定使用 DeepSeek API Key。',
+  settingsModelSearchNeedContent: '返回网页正文（need_content）',
+  settingsModelSearchNeedContentDescription:
+    '开启后搜索接口同时返回网页正文并交给模型，回答更充分但占用更多上下文；关闭时只返回标题、摘要与概要。',
+  settingsModelSearchNeedContentOn: '开启',
+  settingsModelSearchNeedContentOff: '关闭',
+  settingsModelSearchMaxRounds: '工具调用轮数',
+  settingsModelSearchMaxRoundsDescription:
+    '单轮回答最多执行几次搜索 / 抓取工具调用（1–100，默认 10）；达到上限后不再声明工具，模型直接用已有结果作答。',
   settingsModelGroupCommon: '通用设置',
+  settingsModelGroupSearch: '搜索设置',
   settingsModelGroupDeepseek: 'DeepSeek 专属',
   settingsModelGroupZhipu: '智谱专属',
   settingsModelGroupReset: '恢复默认',

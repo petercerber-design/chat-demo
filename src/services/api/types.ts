@@ -132,12 +132,37 @@ export type ServerToolBlock =
   | WebSearchToolResultBlock
   | WebFetchToolResultBlock
 
-/** 用于识别客户端工具调用的内容块类型 */
+/** 客户端工具调用块：input 在流中经 input_json_delta 拼成完整 JSON */
 export type ToolUseBlock = { type: 'tool_use'; id: string; name: string; input: unknown }
 
 // ---------- 请求 ----------
 
 export type TextBlockParam = { type: 'text'; text: string }
+
+/**
+ * 客户端工具（函数工具）定义：由应用执行，模型通过 tool_use 请求调用。
+ * 搜索 / 抓取工具的执行体是 DeepSeek Search / Fetch API。
+ */
+export type ClientToolDefinition = {
+  name: string
+  description: string
+  input_schema: {
+    type: 'object'
+    properties: Record<string, unknown>
+    required?: string[]
+  }
+}
+
+/** 请求里回传的客户端工具调用块，id 与 tool_result 的 tool_use_id 对应 */
+export type ToolUseBlockParam = { type: 'tool_use'; id: string; name: string; input: unknown }
+
+/** 工具结果块：放在 assistant 工具调用之后的 user 消息中，必须与调用成对出现 */
+export type ToolResultBlockParam = {
+  type: 'tool_result'
+  tool_use_id: string
+  content: string
+  is_error?: boolean
+}
 
 /**
  * 文件块：引用经 Files API 上传的文件，图片用 image、其余用 document；
@@ -166,12 +191,16 @@ export type AssistantBlockParam =
   | ServerToolUseBlockParam
   | WebSearchToolResultBlockParam
   | WebFetchToolResultBlockParam
+  | ToolUseBlockParam
 
 /** 末尾 assistant 自动触发继续生成，无需 prefix 字段 */
 export type MessageParam =
   /** Chat Engine 扩展角色，位于对应 user 前；需服务端支持 latest_reminder。 */
   | { role: 'latest_reminder'; content: string }
-  | { role: 'user'; content: string | (FileBlockParam | TextBlockParam)[] }
+  | {
+      role: 'user'
+      content: string | (FileBlockParam | TextBlockParam | ToolResultBlockParam)[]
+    }
   | { role: 'assistant'; content: AssistantBlockParam[] }
 
 /** 开启联网搜索与边想边搜 */
@@ -191,7 +220,8 @@ export type CreateMessageRequest = {
   system: string
   messages: MessageParam[]
   thinking: { type: 'enabled' | 'disabled' }
-  tools: (DeepseekWebSearchTool | DeepseekReadUrlTool)[]
+  /** 联网工具（仅 deepseek-flash）或客户端搜索 / 抓取工具 */
+  tools: (DeepseekWebSearchTool | DeepseekReadUrlTool | ClientToolDefinition)[]
   safety_check: { level: 'low' | 'high' }
   title?: { enabled: boolean }
   max_token?: number,

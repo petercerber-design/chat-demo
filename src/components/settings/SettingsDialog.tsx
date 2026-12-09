@@ -25,23 +25,17 @@ import {
   setMaxTokens,
   setReasoningEffort,
   setSafetyCheckLevel,
+  setSearchCount,
+  setSearchMaxRounds,
+  setSearchNeedContent,
   setSessionCacheLimit,
   setSystemPrompt,
   setTemperature,
   setZhipuParseTool,
-  setZhipuSearchCount,
-  setZhipuSearchEngine,
-  setZhipuWebFetch,
   useModelConfig,
   type SafetyCheckLevel,
 } from '../../services/chat/config.js'
-import {
-  ZHIPU_SEARCH_COUNTS,
-  type ReasoningEffort,
-  type ZhipuParseTool,
-  type ZhipuSearchCount,
-  type ZhipuSearchEngine,
-} from '../../services/api/zhipu.js'
+import type { ReasoningEffort, ZhipuParseTool } from '../../services/api/zhipu.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
@@ -148,6 +142,11 @@ const SettingsContent = ({
               <SystemPromptSetting />
               <SessionCacheLimitSetting />
 
+              <SettingGroup title={t('settingsModelGroupSearch')} />
+              <SearchCountSetting />
+              <SearchNeedContentSetting />
+              <SearchMaxRoundsSetting />
+
               <SettingGroup title={t('settingsModelGroupDeepseek')} />
               <SafetyCheckSetting />
               <FileRetryLimitSetting />
@@ -156,9 +155,6 @@ const SettingsContent = ({
               <SettingGroup title={t('settingsModelGroupZhipu')} />
               <TemperatureSetting />
               <ZhipuParseToolSetting />
-              <ZhipuSearchEngineSetting />
-              <ZhipuSearchCountSetting />
-              <ZhipuWebFetchSetting />
 
               <SettingGroup title={t('settingsModelGroupReset')} />
               <ResetModelSetting />
@@ -495,79 +491,56 @@ const ZhipuParseToolSetting = () => {
   )
 }
 
-/** 智谱智能搜索调用的搜索引擎编码，接口要求必填 */
-const ZhipuSearchEngineSetting = () => {
+/** 搜索接口每次返回的网页条数（1–50），与 DeepSeek Search API 的 count 对应 */
+const SearchCountSetting = () => {
   const t = useTranslate()
-  const zhipuSearchEngine = useModelConfig((state) => state.zhipuSearchEngine)
+  const searchCount = useModelConfig((state) => state.searchCount)
   return (
-    <SettingCell
-      label={t('settingsModelZhipuSearchEngine')}
-      description={t('settingsModelZhipuSearchEngineDescription')}
-      status={null}
-      action={
-        <Select<ZhipuSearchEngine>
-          ariaLabel={t('settingsModelZhipuSearchEngine')}
-          value={zhipuSearchEngine}
-          options={[
-            { value: 'search_std', label: t('settingsModelZhipuSearchStd') },
-            { value: 'search_pro', label: t('settingsModelZhipuSearchPro') },
-            { value: 'search_pro_sogou', label: t('settingsModelZhipuSearchSogou') },
-            { value: 'search_pro_quark', label: t('settingsModelZhipuSearchQuark') },
-          ]}
-          onChange={setZhipuSearchEngine}
-        />
-      }
+    <NumberSetting
+      label={t('settingsModelSearchCount')}
+      description={t('settingsModelSearchCountDescription')}
+      value={searchCount}
+      {...MODEL_CONFIG_LIMITS.searchCount}
+      onChange={setSearchCount}
     />
   )
 }
 
-/** 下拉框的 value 为字符串，提交时再转成数字 */
-type SearchCountValue = `${ZhipuSearchCount}`
-
-/** 智谱智能搜索返回的结果条数，接口支持 10 / 20 / 30 / 40 / 50 */
-const ZhipuSearchCountSetting = () => {
+/** 是否要求搜索接口同时返回网页正文（need_content） */
+const SearchNeedContentSetting = () => {
   const t = useTranslate()
-  const zhipuSearchCount = useModelConfig((state) => state.zhipuSearchCount)
+  const searchNeedContent = useModelConfig((state) => state.searchNeedContent)
   return (
     <SettingCell
-      label={t('settingsModelZhipuSearchCount')}
-      description={t('settingsModelZhipuSearchCountDescription')}
-      status={null}
-      action={
-        <Select<SearchCountValue>
-          ariaLabel={t('settingsModelZhipuSearchCount')}
-          value={String(zhipuSearchCount) as SearchCountValue}
-          options={ZHIPU_SEARCH_COUNTS.map((count) => ({
-            value: String(count) as SearchCountValue,
-            label: String(count),
-          }))}
-          onChange={(value) => setZhipuSearchCount(Number(value) as ZhipuSearchCount)}
-        />
-      }
-    />
-  )
-}
-
-/** 提问中有链接时是否调用智谱网页阅读接口读取正文 */
-const ZhipuWebFetchSetting = () => {
-  const t = useTranslate()
-  const zhipuWebFetch = useModelConfig((state) => state.zhipuWebFetch)
-  return (
-    <SettingCell
-      label={t('settingsModelZhipuWebFetch')}
-      description={t('settingsModelZhipuWebFetchDescription')}
+      label={t('settingsModelSearchNeedContent')}
+      description={t('settingsModelSearchNeedContentDescription')}
       status={null}
       action={
         <Select<'on' | 'off'>
-          ariaLabel={t('settingsModelZhipuWebFetch')}
-          value={zhipuWebFetch ? 'on' : 'off'}
+          ariaLabel={t('settingsModelSearchNeedContent')}
+          value={searchNeedContent ? 'on' : 'off'}
           options={[
-            { value: 'on', label: t('settingsModelZhipuWebFetchOn') },
-            { value: 'off', label: t('settingsModelZhipuWebFetchOff') },
+            { value: 'on', label: t('settingsModelSearchNeedContentOn') },
+            { value: 'off', label: t('settingsModelSearchNeedContentOff') },
           ]}
-          onChange={(value) => setZhipuWebFetch(value === 'on')}
+          onChange={(value) => setSearchNeedContent(value === 'on')}
         />
       }
+    />
+  )
+}
+
+/** 单轮回答最多执行几次搜索 / 抓取工具调用 */
+const SearchMaxRoundsSetting = () => {
+  const t = useTranslate()
+  const searchMaxRounds = useModelConfig((state) => state.searchMaxRounds)
+  return (
+    <NumberSetting
+      label={t('settingsModelSearchMaxRounds')}
+      description={t('settingsModelSearchMaxRoundsDescription')}
+      value={searchMaxRounds}
+      {...MODEL_CONFIG_LIMITS.searchMaxRounds}
+      onChange={setSearchMaxRounds}
     />
   )
 }

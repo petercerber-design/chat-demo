@@ -3,15 +3,17 @@ import {
   ZHIPU_MAX_OUTPUT_TOKENS,
   type ReasoningEffort,
   type ZhipuChatRequest,
+  type ZhipuFunctionTool,
   type ZhipuMessage,
-  type ZhipuSearchCount,
-  type ZhipuSearchEngine,
+  type ZhipuToolCall,
 } from '../api/zhipu.js'
 import { getContextRounds, getReplyText } from './reply.js'
+import { toToolResultText } from './tools.js'
 import type {
   AssistantMessage,
   FileAttachment,
   Message,
+  ReplyBlock,
   UserMessage,
   WebFetchPage,
 } from './types.js'
@@ -20,29 +22,9 @@ import type {
 const fileSection = (file: FileAttachment) =>
   file.parsedText === undefined ? '' : `[${file.name}]\n${file.parsedText}`
 
-/** web_fetch 读取的网页正文拼成一段文本，随历史消息保留 */
+/** 旧会话中由智谱阅读接口预读取的网页正文拼成一段文本，随历史消息保留 */
 const webFetchSection = (page: WebFetchPage) =>
   `[网页：${page.title}] ${page.url}\n${page.content}`
-
-/** 单条提问最多读取的链接数 */
-const MAX_WEB_FETCH_URLS = 10
-
-/** 从提问文本中提取 http(s) 链接，去重并去掉结尾标点，最多读取 10 个 */
-export const extractUrls = (text: string): string[] => {
-  // 只接受 URL 常用字符，避免把后面的中文、顿号等一并吞进链接
-  const matches = text.match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g) ?? []
-  const urls = new Set<string>()
-  for (const match of matches) {
-    const url = match.replace(/[.,;:!?)。，；：！？'"”’\]】》>]+$/g, '')
-    if (/^https?:\/\/\S+$/.test(url)) {
-      urls.add(url)
-      if (urls.size >= MAX_WEB_FETCH_URLS) {
-        break
-      }
-    }
-  }
-  return [...urls]
-}
 
 /**
  * 智谱 GLM 模型只接收文本：附件解析文本与 web_fetch 网页正文作为提问的一部分放在正文之前，
@@ -97,10 +79,53 @@ export const toZhipuMessages = (
 }
 
 /**
+ * 把本轮已经完成的客户端工具往返拼成 OpenAI 兼容消息：
+ * assistant（正文 + tool_calls）→ tool（每个调用的结果一条）→ …；
+ * 末尾尚未产生结果的 assistant 内容不发送，交回模型继续生成。
+ */
+export const appendZhipuToolMessages = (messages: ZhipuMessage[], blocks: ReplyBlock[]) => {
+  let content = ''
+  let toolCalls: ZhipuToolCall[] = []
+  const flushAssistant = () => {
+    if (content || toolCalls.length > 0) {
+      messages.push({
+        role: 'assistant',
+        content,
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      })
+    }
+    content = ''
+    toolCalls = []
+  }
+  for (const block of blocks) {
+    if (block.type === 'text') {
+      if (!block.isTemplate) {
+        content += block.text
+      }
+      continue
+    }
+    if (block.type === 'tool_use') {
+      toolCalls.push({
+        id: block.id,
+        type: 'function',
+        function: { name: block.name, arguments: JSON.stringify(block.input) },
+      })
+    } else if (block.type === 'tool_result') {
+      flushAssistant()
+      messages.push({
+        role: 'tool',
+        tool_call_id: block.tool_use_id,
+        content: toToolResultText(block),
+      })
+    }
+  }
+}
+
+/**
  * 组装智谱 OpenAI 兼容请求：
  * GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 强制开启思考（thinking.type 只能传 enabled），
  * 推理程度由 reasoning_effort 控制；
- * 智能搜索对应内置 web_search 工具。
+ * 智能搜索改为客户端工具调用（DeepSeek Search / Fetch API），工具定义由调用方传入。
  */
 export const createZhipuRequest = ({
   model,
@@ -109,9 +134,7 @@ export const createZhipuRequest = ({
   temperature,
   reasoningEffort,
   maxTokens,
-  search,
-  searchEngine,
-  searchCount,
+  tools,
 }: {
   model: ZhipuModel
   system: string
@@ -119,9 +142,8 @@ export const createZhipuRequest = ({
   temperature: number
   reasoningEffort: ReasoningEffort
   maxTokens: number
-  search: boolean
-  searchEngine: ZhipuSearchEngine
-  searchCount: ZhipuSearchCount
+  /** 客户端搜索 / 抓取工具；未开启智能搜索或达到调用轮数上限时不传 */
+  tools?: ZhipuFunctionTool[]
 }): ZhipuChatRequest => ({
   model,
   messages: system.trim() ? [{ role: 'system', content: system }, ...messages] : messages,
@@ -130,19 +152,6 @@ export const createZhipuRequest = ({
   reasoning_effort: reasoningEffort,
   temperature,
   max_tokens: Math.min(maxTokens, ZHIPU_MAX_OUTPUT_TOKENS),
-  tools: search
-    ? [
-        {
-          type: 'web_search',
-          web_search: {
-            enable: true,
-            search_engine: searchEngine,
-            search_result: true,
-            search_intent: true,
-            count: searchCount,
-          },
-        },
-      ]
-    : undefined,
+  tools,
   stream_options: { chunk_include_usage: true },
 })

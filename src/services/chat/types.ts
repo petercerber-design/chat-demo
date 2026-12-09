@@ -84,7 +84,57 @@ export type TextPart = {
 }
 
 /** 服务端工具调用与结果块按协议原样保存；历史请求只回传 read_link 调用与结果 */
-export type ReplyBlock = ThinkingPart | TextPart | ServerToolBlock
+export type ServerToolPart = ServerToolBlock
+
+/** 客户端搜索 / 抓取工具：由应用调用 DeepSeek Search / Fetch API 执行 */
+export type ClientToolName = 'web_search' | 'fetch'
+
+/** 客户端工具调用块：id 与工具结果的 tool_use_id 对应 */
+export type ClientToolUsePart = {
+  type: 'tool_use'
+  id: string
+  /** web_search 或 fetch；未知名称按执行失败处理 */
+  name: string
+  input: { query?: string; url?: string }
+  /** Anthropic 流式参数片段，content_block_stop 时解析成 input */
+  partialJson?: string
+}
+
+/** 搜索结果里需要展示与回传模型的字段；正文只保留截断后的内容 */
+export type ClientSearchResult = {
+  title: string
+  url: string
+  snippet: string
+  /** 供模型阅读的长摘要 */
+  summary: string
+  /** 网页正文；need_content 为 false 时为空串 */
+  content: string
+  siteName: string | null
+  siteIcon: string | null
+  publishedAt: string | null
+}
+
+/** 客户端工具结果块：内容回传给模型，results / page 供界面展示 */
+export type ClientToolResultPart = {
+  type: 'tool_result'
+  tool_use_id: string
+  name: string
+  /** 执行失败时结果为错误说明，模型可据此改用其他方式回答 */
+  isError: boolean
+  /** 错误说明（isError 为 true 时） */
+  message?: string
+  /** web_search 的结果列表 */
+  results?: ClientSearchResult[]
+  /** fetch 抓取到的网页正文 */
+  page?: { url: string; title: string; content: string }
+}
+
+export type ReplyBlock =
+  | ThinkingPart
+  | TextPart
+  | ServerToolPart
+  | ClientToolUsePart
+  | ClientToolResultPart
 
 /**
  * pending：已发出请求，还没收到事件；streaming：正在接收；

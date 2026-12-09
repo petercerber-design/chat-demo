@@ -77,6 +77,8 @@ export const en = {
   toolFindIntro: 'Find keyword',
   toolFindFailTooltip: 'No related content found',
   readingLink: 'Reading',
+  searchMissingApiKey:
+    'A DeepSeek API Key is required to call the search / fetch APIs',
   commonNetworkErrorToast: 'Network Error. Please check your network status.',
   replyInvalidApiKey:
     'The API Key is invalid or has been deleted. Please replace it and try again.',
@@ -121,22 +123,19 @@ export const en = {
     'Thinking effort: max for deep reasoning, high for enhanced reasoning. Applies to DeepSeek output_config and Zhipu reasoning_effort.',
   settingsModelReasoningEffortMax: 'max (deep reasoning)',
   settingsModelReasoningEffortHigh: 'high (enhanced reasoning)',
-  settingsModelZhipuSearchEngine: 'Search engine',
-  settingsModelZhipuSearchEngineDescription:
-    'Zhipu search engine used when smart search is enabled (required by the API): search_std, search_pro, Sogou, or Quark.',
-  settingsModelZhipuSearchStd: 'search_std (standard)',
-  settingsModelZhipuSearchPro: 'search_pro (advanced)',
-  settingsModelZhipuSearchSogou: 'search_pro_sogou (Sogou)',
-  settingsModelZhipuSearchQuark: 'search_pro_quark (Quark)',
-  settingsModelZhipuSearchCount: 'Search result count',
-  settingsModelZhipuSearchCountDescription:
-    'Number of web pages returned by smart search: 10, 20, 30, 40, or 50 (default 30).',
-  settingsModelZhipuWebFetch: 'Web fetch (web_fetch)',
-  settingsModelZhipuWebFetchDescription:
-    'When a message contains links, fetch their content with the Zhipu reader API and add it to the context. Up to 10 links per message.',
-  settingsModelZhipuWebFetchOn: 'On',
-  settingsModelZhipuWebFetchOff: 'Off',
+  settingsModelSearchCount: 'Result count',
+  settingsModelSearchCountDescription:
+    'Applies to every model except deepseek-flash: number of web pages returned per search (1–50, default 10). It does not affect per-request billing; search and fetch always use the DeepSeek API key.',
+  settingsModelSearchNeedContent: 'Return page content (need_content)',
+  settingsModelSearchNeedContentDescription:
+    'When enabled, the search API also returns page content for the model, which improves answers but uses more context. When disabled, only titles, snippets and summaries are returned.',
+  settingsModelSearchNeedContentOn: 'On',
+  settingsModelSearchNeedContentOff: 'Off',
+  settingsModelSearchMaxRounds: 'Tool rounds',
+  settingsModelSearchMaxRoundsDescription:
+    'Maximum number of search / fetch tool calls executed for one reply (1–100, default 10). After the limit, tools are no longer declared and the model answers with the results it has.',
   settingsModelGroupCommon: 'Common',
+  settingsModelGroupSearch: 'Search',
   settingsModelGroupDeepseek: 'DeepSeek only',
   settingsModelGroupZhipu: 'Zhipu only',
   settingsModelGroupReset: 'Reset',

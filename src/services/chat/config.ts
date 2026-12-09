@@ -1,14 +1,7 @@
 import { create } from 'zustand'
 import type { ChatModel } from '../api/types.js'
-import {
-  ZHIPU_PARSE_TOOLS,
-  ZHIPU_SEARCH_COUNTS,
-  ZHIPU_SEARCH_ENGINES,
-  type ReasoningEffort,
-  type ZhipuParseTool,
-  type ZhipuSearchCount,
-  type ZhipuSearchEngine,
-} from '../api/zhipu.js'
+import { ZHIPU_PARSE_TOOLS, type ReasoningEffort, type ZhipuParseTool } from '../api/zhipu.js'
+import { SEARCH_COUNT_LIMITS } from '../api/search.js'
 import { isChatModel } from './models.js'
 
 /** 安全审核等级：high 时请求进入扩展模式 */
@@ -24,12 +17,12 @@ export type ModelConfig = {
   zhipuParseTool: ZhipuParseTool
   /** 推理程度：DeepSeek 的 output_config.effort 与智谱的 reasoning_effort 共用 */
   reasoningEffort: ReasoningEffort
-  /** 智谱智能搜索使用的搜索引擎编码 */
-  zhipuSearchEngine: ZhipuSearchEngine
-  /** 智谱智能搜索返回的结果条数 */
-  zhipuSearchCount: ZhipuSearchCount
-  /** 提问中的链接是否用智谱网页阅读（web_fetch）读取正文 */
-  zhipuWebFetch: boolean
+  /** DeepSeek Search API 每次搜索返回的结果条数（1–50） */
+  searchCount: number
+  /** 搜索时是否要求接口同时返回网页正文（need_content） */
+  searchNeedContent: boolean
+  /** 单轮回答最多执行几次搜索 / 抓取工具调用（1–5） */
+  searchMaxRounds: number
   systemPrompt: string
   sessionCacheLimit: number
   safetyCheckLevel: SafetyCheckLevel
@@ -43,9 +36,9 @@ const KEYS = {
   temperature: 'chat-demo:temperature',
   zhipuParseTool: 'chat-demo:zhipu-parse-tool',
   reasoningEffort: 'chat-demo:reasoning-effort',
-  zhipuSearchEngine: 'chat-demo:zhipu-search-engine',
-  zhipuSearchCount: 'chat-demo:zhipu-search-count',
-  zhipuWebFetch: 'chat-demo:zhipu-web-fetch',
+  searchCount: 'chat-demo:search-count',
+  searchNeedContent: 'chat-demo:search-need-content',
+  searchMaxRounds: 'chat-demo:search-max-rounds',
   systemPrompt: 'chat-demo:system-prompt',
   sessionCacheLimit: 'chat-demo:session-cache-limit',
   safetyCheckLevel: 'chat-demo:safety-check-level',
@@ -53,10 +46,20 @@ const KEYS = {
   fileRetryBaseDelay: 'chat-demo:file-retry-base-delay',
 } as const
 
+/** 旧版本按智谱内置搜索保存的设置：仅用于迁移搜索条数，重置时一并清除 */
+const LEGACY_SEARCH_COUNT_KEY = 'chat-demo:zhipu-search-count'
+const LEGACY_KEYS = [
+  LEGACY_SEARCH_COUNT_KEY,
+  'chat-demo:zhipu-search-engine',
+  'chat-demo:zhipu-web-fetch',
+] as const
+
 /** 数值参数的取值范围，读设置和写设置时统一夹取，避免手改 localStorage 写出越界值。 */
 export const MODEL_CONFIG_LIMITS = {
   maxTokens: { min: 1, max: 1_000_000 },
   temperature: { min: 0, max: 1 },
+  searchCount: SEARCH_COUNT_LIMITS,
+  searchMaxRounds: { min: 1, max: 100 },
   sessionCacheLimit: { min: 1, max: 50 },
   fileRetryLimit: { min: 0, max: 10 },
   fileRetryBaseDelay: { min: 100, max: 60_000 },
@@ -104,9 +107,9 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   temperature: 0.2,
   zhipuParseTool: 'lite',
   reasoningEffort: 'max',
-  zhipuSearchEngine: 'search_std',
-  zhipuSearchCount: 30,
-  zhipuWebFetch: true,
+  searchCount: 10,
+  searchNeedContent: false,
+  searchMaxRounds: 10,
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   sessionCacheLimit: 5,
   safetyCheckLevel: 'low',
@@ -177,23 +180,16 @@ const initialZhipuParseTool = (): ZhipuParseTool => {
     : DEFAULT_MODEL_CONFIG.zhipuParseTool
 }
 
-const initialZhipuSearchEngine = (): ZhipuSearchEngine => {
-  const saved = read(KEYS.zhipuSearchEngine)
-  return ZHIPU_SEARCH_ENGINES.includes(saved as ZhipuSearchEngine)
-    ? (saved as ZhipuSearchEngine)
-    : DEFAULT_MODEL_CONFIG.zhipuSearchEngine
+const initialSearchCount = (): number => {
+  const saved = read(KEYS.searchCount) ?? read(LEGACY_SEARCH_COUNT_KEY)
+  const value = saved === null || saved.trim() === '' ? NaN : Number(saved)
+  return Number.isFinite(value)
+    ? clamp(value, MODEL_CONFIG_LIMITS.searchCount)
+    : DEFAULT_MODEL_CONFIG.searchCount
 }
 
-const initialZhipuSearchCount = (): ZhipuSearchCount => {
-  const saved = read(KEYS.zhipuSearchCount)
-  const value = saved === null ? NaN : Number(saved)
-  return (ZHIPU_SEARCH_COUNTS as readonly number[]).includes(value)
-    ? (value as ZhipuSearchCount)
-    : DEFAULT_MODEL_CONFIG.zhipuSearchCount
-}
-
-/** 网页读取默认开启；只有明确保存过 false 才关闭 */
-const initialZhipuWebFetch = (): boolean => read(KEYS.zhipuWebFetch) !== 'false'
+/** 需要正文默认关闭：只有明确保存过 true 才开启 */
+const initialSearchNeedContent = (): boolean => read(KEYS.searchNeedContent) === 'true'
 
 const initialSafetyCheckLevel = (): SafetyCheckLevel =>
   read(KEYS.safetyCheckLevel) === 'high' ? 'high' : 'low'
@@ -214,9 +210,13 @@ export const useModelConfig = create<ModelConfig>(() => ({
   temperature: initialTemperature(),
   zhipuParseTool: initialZhipuParseTool(),
   reasoningEffort: initialReasoningEffort(),
-  zhipuSearchEngine: initialZhipuSearchEngine(),
-  zhipuSearchCount: initialZhipuSearchCount(),
-  zhipuWebFetch: initialZhipuWebFetch(),
+  searchCount: initialSearchCount(),
+  searchNeedContent: initialSearchNeedContent(),
+  searchMaxRounds: initialNumber(
+    KEYS.searchMaxRounds,
+    DEFAULT_MODEL_CONFIG.searchMaxRounds,
+    MODEL_CONFIG_LIMITS.searchMaxRounds
+  ),
   sessionCacheLimit: initialNumber(
     KEYS.sessionCacheLimit,
     DEFAULT_MODEL_CONFIG.sessionCacheLimit,
@@ -279,19 +279,21 @@ export const setZhipuParseTool = (zhipuParseTool: ZhipuParseTool) => {
   useModelConfig.setState({ zhipuParseTool })
 }
 
-export const setZhipuSearchEngine = (zhipuSearchEngine: ZhipuSearchEngine) => {
-  write(KEYS.zhipuSearchEngine, zhipuSearchEngine)
-  useModelConfig.setState({ zhipuSearchEngine })
+export const setSearchCount = (searchCount: number) => {
+  const value = clamp(searchCount, MODEL_CONFIG_LIMITS.searchCount)
+  write(KEYS.searchCount, String(value))
+  useModelConfig.setState({ searchCount: value })
 }
 
-export const setZhipuSearchCount = (zhipuSearchCount: ZhipuSearchCount) => {
-  write(KEYS.zhipuSearchCount, String(zhipuSearchCount))
-  useModelConfig.setState({ zhipuSearchCount })
+export const setSearchNeedContent = (searchNeedContent: boolean) => {
+  write(KEYS.searchNeedContent, String(searchNeedContent))
+  useModelConfig.setState({ searchNeedContent })
 }
 
-export const setZhipuWebFetch = (zhipuWebFetch: boolean) => {
-  write(KEYS.zhipuWebFetch, String(zhipuWebFetch))
-  useModelConfig.setState({ zhipuWebFetch })
+export const setSearchMaxRounds = (searchMaxRounds: number) => {
+  const value = clamp(searchMaxRounds, MODEL_CONFIG_LIMITS.searchMaxRounds)
+  write(KEYS.searchMaxRounds, String(value))
+  useModelConfig.setState({ searchMaxRounds: value })
 }
 
 export const setSessionCacheLimit = (sessionCacheLimit: number) => {
@@ -317,8 +319,9 @@ export const setFileRetryBaseDelay = (fileRetryBaseDelay: number) => {
   useModelConfig.setState({ fileRetryBaseDelay: value })
 }
 
-/** 恢复初始默认值：清掉本机保存的键，下次打开页面也回到默认 */
+/** 恢复初始默认值：清掉本机保存的键（含旧版搜索设置），下次打开页面也回到默认 */
 export const resetModelConfig = () => {
   Object.values(KEYS).forEach((key) => write(key, null))
+  LEGACY_KEYS.forEach((key) => write(key, null))
   useModelConfig.setState(DEFAULT_MODEL_CONFIG)
 }

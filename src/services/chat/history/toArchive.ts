@@ -2,7 +2,7 @@ import type { ServerToolUseBlock } from '../../api/types.js'
 import { getVisibleMessages, normalizeSession } from '../branches.js'
 import { describeReply } from '../describe.js'
 import { getSessionModel, getSessionProvider } from '../models.js'
-import type { AssistantMessage, Message, ReplyBlock, Session, UserMessage } from '../types.js'
+import type { AssistantMessage, ClientToolUsePart, Message, ReplyBlock, Session, UserMessage } from '../types.js'
 import { fail } from './errors.js'
 import type {
   ChatMessage,
@@ -118,6 +118,36 @@ const toolFragment = (tool: ServerToolUseBlock, result: ReplyBlock | undefined):
 }
 
 /**
+ * 客户端搜索调用转成归档的搜索片段；抓取网页没有可恢复的签名，导出时略过。
+ * 导入后搜索片段会还原成服务端工具块，只用于展示。
+ */
+const clientToolFragment = (
+  tool: ClientToolUsePart,
+  result: ReplyBlock | undefined
+): Fragment[] => {
+  if (tool.name !== 'web_search') {
+    return []
+  }
+  const query = tool.input.query?.trim() ?? ''
+  const search = result?.type === 'tool_result' ? result : undefined
+  return [
+    {
+      type: 'TOOL_SEARCH',
+      queries: query ? [query] : [],
+      status: !search ? 'WIP' : search.isError ? 'FAILED' : 'FINISHED',
+      results: (search?.results ?? []).map((item) => ({
+        url: item.url,
+        title: item.title,
+        snippet: item.snippet,
+        published_at: isoOrNull(item.publishedAt),
+        site_name: item.siteName,
+        site_icon: item.siteIcon,
+      })),
+    },
+  ]
+}
+
+/**
  * 内容块按顺序转换为片段：相邻同类正文合并，服务端模板保留 TEMPLATE_RESPONSE；
  * 引用改由正文外的来源表示，不写入标记；
  * 本轮调用过联网能力时，剥除模型原样输出的 [citation:N]。
@@ -125,12 +155,17 @@ const toolFragment = (tool: ServerToolUseBlock, result: ReplyBlock | undefined):
 const assistantFragments = (message: AssistantMessage): Fragment[] => {
   const { blocks } = message
   const results = new Map<string, ReplyBlock>()
+  const clientResults = new Map<string, ReplyBlock>()
   for (const block of blocks) {
     if (block.type === 'web_search_tool_result' || block.type === 'web_fetch_tool_result') {
       results.set(block.tool_use_id, block)
+    } else if (block.type === 'tool_result') {
+      clientResults.set(block.tool_use_id, block)
     }
   }
-  const usedWeb = blocks.some((block) => block.type === 'server_tool_use')
+  const usedWeb = blocks.some(
+    (block) => block.type === 'server_tool_use' || block.type === 'tool_use'
+  )
   const fragments: Fragment[] = []
   let response: { type: 'RESPONSE' | 'TEMPLATE_RESPONSE'; content: string } | undefined
   for (const block of blocks) {
@@ -160,7 +195,9 @@ const assistantFragments = (message: AssistantMessage): Fragment[] => {
           : []
         : block.type === 'server_tool_use'
           ? toolFragment(block, results.get(block.id))
-          : []
+          : block.type === 'tool_use'
+            ? clientToolFragment(block, clientResults.get(block.id))
+            : []
     if (converted.length > 0) {
       fragments.push(...converted)
       response = undefined

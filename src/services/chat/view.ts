@@ -7,7 +7,11 @@ import type {
   WebSearchResult,
   WebSearchToolResultBlock,
 } from '../api/types.js'
-import type { AssistantMessage, ThinkingPart } from './types.js'
+import type {
+  AssistantMessage,
+  ClientToolResultPart,
+  ThinkingPart,
+} from './types.js'
 
 /**
  * 由回复的内容块推导界面需要的结构：思考与工具步骤的时间线、带引用角标的正文、可引用的来源列表。
@@ -105,6 +109,17 @@ const getStatus = (
 const mergeStatus = (statuses: ToolStatus[]): ToolStatus =>
   statuses.includes('wip') ? 'wip' : statuses.every((s) => s === 'failed') ? 'failed' : 'done'
 
+/** 客户端工具结果：没有结果时生成中为进行态，结束后为失败 */
+const getClientStatus = (
+  result: ClientToolResultPart | undefined,
+  streaming: boolean
+): ToolStatus => {
+  if (!result) {
+    return streaming ? 'wip' : 'failed'
+  }
+  return result.isError ? 'failed' : 'done'
+}
+
 /** 来源登记：同一 URL 只编号一次，编号按首次出现的顺序 */
 class SourceRegistry {
   readonly list: Source[] = []
@@ -182,9 +197,12 @@ const joinTextBlocks = (
 
 export const buildReplyView = (reply: AssistantMessage, streaming: boolean): ReplyView => {
   const results = new Map<string, WebSearchToolResultBlock | WebFetchToolResultBlock>()
+  const clientResults = new Map<string, ClientToolResultPart>()
   for (const block of reply.blocks) {
     if (block.type === 'web_search_tool_result' || block.type === 'web_fetch_tool_result') {
       results.set(block.tool_use_id, block)
+    } else if (block.type === 'tool_result') {
+      clientResults.set(block.tool_use_id, block)
     }
   }
 
@@ -197,6 +215,24 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
 
   // 来源编号按搜索结果、打开的网页在回复中出现的顺序，与正文引用无关
   for (const block of reply.blocks) {
+    if (block.type === 'tool_use') {
+      const result = clientResults.get(block.id)
+      if (block.name === 'web_search') {
+        for (const item of result?.results ?? []) {
+          const source = registry.add(item.url, item.title, item.publishedAt, {
+            snippet: item.snippet,
+            site_icon: item.siteIcon,
+            site_name: item.siteName,
+          })
+          if (source && !searchResults.includes(source)) {
+            searchResults.push(source)
+          }
+        }
+      } else if (block.name === 'fetch' && result?.page) {
+        registry.add(result.page.url, result.page.title, null)
+      }
+      continue
+    }
     if (block.type !== 'server_tool_use') {
       continue
     }
@@ -250,6 +286,49 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
         flushPreamble()
         mergedThinking = { type: 'thinking', key: `thinking-${index}`, blocks: [block] }
         steps.push(mergedThinking)
+      }
+      return
+    }
+    if (block.type === 'tool_use') {
+      flushPreamble()
+      const result = clientResults.get(block.id)
+      const status = getClientStatus(result, streaming)
+      const last = steps.at(-1)
+      if (block.name === 'web_search') {
+        const query = block.input.query?.trim() ?? ''
+        const found = (result?.results ?? []).flatMap(
+          (item) =>
+            registry.add(item.url, item.title, item.publishedAt, {
+              snippet: item.snippet,
+              site_icon: item.siteIcon,
+              site_name: item.siteName,
+            }) ?? []
+        )
+        steps.push({
+          type: 'search',
+          key: block.id,
+          kind: 'search',
+          queries: query ? [query] : [],
+          results: found,
+          status,
+        })
+        return
+      }
+      // 抓取网页与阅读链接一致：仅展示进行态，成功或失败后隐藏。
+      if (status !== 'wip') {
+        return
+      }
+      const url = block.input.url?.trim() ?? ''
+      const page: PageItem = {
+        id: block.id,
+        url: isWebUrl(url) ? url : undefined,
+        title: url,
+        status,
+      }
+      if (last?.type === 'read_link') {
+        last.links.push(page)
+      } else {
+        steps.push({ type: 'read_link', links: [page] })
       }
       return
     }

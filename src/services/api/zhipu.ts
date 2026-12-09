@@ -24,39 +24,34 @@ export const ZHIPU_MAX_OUTPUT_TOKENS = 131_072
 /** 智谱 GLM 模型的推理程度：max 深度推理（默认）、high 增强推理 */
 export type ReasoningEffort = 'max' | 'high'
 
-/** 智谱 GLM 模型只接收文本消息；文件在发送前已由文件解析接口转成文本 */
+/** 智谱 OpenAI 兼容接口的一条工具调用（流式分片拼成完整参数后回传） */
+export type ZhipuToolCall = {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
+/**
+ * 智谱 GLM 模型只接收文本消息；文件在发送前已由文件解析接口转成文本。
+ * 搜索 / 抓取改为客户端工具调用：assistant 带回 tool_calls，随后用 role: tool 回传执行结果。
+ */
 export type ZhipuMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ZhipuToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string }
 
-/** 智谱内置搜索支持的搜索引擎编码 */
-export const ZHIPU_SEARCH_ENGINES = [
-  'search_std',
-  'search_pro',
-  'search_pro_sogou',
-  'search_pro_quark',
-] as const
-
-/** search_std 基础版、search_pro 高阶版、search_pro_sogou 搜狗、search_pro_quark 夸克 */
-export type ZhipuSearchEngine = (typeof ZHIPU_SEARCH_ENGINES)[number]
-
-/** 搜索结果条数，智谱支持的可选枚举值 */
-export const ZHIPU_SEARCH_COUNTS = [10, 20, 30, 40, 50] as const
-
-export type ZhipuSearchCount = (typeof ZHIPU_SEARCH_COUNTS)[number]
-
-export type ZhipuWebSearchTool = {
-  type: 'web_search'
-  web_search: {
-    enable: true
-    /** 要调用的搜索引擎编码，接口要求必填 */
-    search_engine: ZhipuSearchEngine
-    search_result: true
-    /** 执行搜索意图识别 */
-    search_intent: true
-    /** 返回结果的条数 */
-    count: ZhipuSearchCount
+/** OpenAI 兼容的函数工具定义：搜索 / 抓取工具由应用执行 */
+export type ZhipuFunctionTool = {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: {
+      type: 'object'
+      properties: Record<string, unknown>
+      required?: string[]
+    }
   }
 }
 
@@ -70,7 +65,8 @@ export type ZhipuChatRequest = {
   reasoning_effort: ReasoningEffort
   temperature: number
   max_tokens?: number
-  tools?: ZhipuWebSearchTool[]
+  /** 客户端搜索 / 抓取工具；未开启智能搜索时不声明 */
+  tools?: ZhipuFunctionTool[]
   /** 逐块返回累计用量，回复结束时取最后一个值 */
   stream_options?: { chunk_include_usage: true }
 }
@@ -235,56 +231,6 @@ export const waitZhipuParseResult = async (
   }
 }
 
-/** 网页读取（web_fetch）返回的正文；内容过长时截断，避免占满上下文 */
-export type ZhipuReaderPage = {
-  url: string
-  title: string
-  content: string
-}
-
-/** 单页正文最多保留的字符数 */
-const MAX_READER_CONTENT = 12_000
-
-/**
- * POST /reader（网页阅读）：抓取并解析链接正文，返回 Markdown 文本。
- * 智谱 OpenAI 兼容的对话工具里没有内置 web_fetch，网页读取使用这个独立接口实现。
- */
-export const readZhipuUrl = async (
-  apiKey: string,
-  url: string,
-  signal?: AbortSignal
-): Promise<ZhipuReaderPage> => {
-  const response = await request(`${ZHIPU_API_ORIGIN}/reader`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      url,
-      return_format: 'markdown',
-      retain_images: false,
-      with_images_summary: false,
-      with_links_summary: false,
-    }),
-    signal,
-  })
-  const raw = await response.text()
-  let body: unknown
-  try {
-    body = JSON.parse(raw)
-  } catch {
-    throw new ApiError('protocol', raw)
-  }
-  const result = isRecord(body) && isRecord(body.reader_result) ? body.reader_result : undefined
-  const content = result && typeof result.content === 'string' ? result.content.trim() : ''
-  if (!content) {
-    throw new ApiError('protocol', raw)
-  }
-  return {
-    url: result && typeof result.url === 'string' && result.url ? result.url : url,
-    title: result && typeof result.title === 'string' && result.title ? result.title : url,
-    content: content.slice(0, MAX_READER_CONTENT),
-  }
-}
-
 const toUsage = (value: unknown): MessageUsage | undefined => {
   if (!isRecord(value)) {
     return undefined
@@ -325,8 +271,8 @@ const toStopReason = (value: unknown): StopReason | undefined => {
 
 /**
  * POST /chat/completions（stream: true），把 OpenAI 兼容的增量帧转换成内部流式事件：
- * reasoning_content → thinking 块，content → text 块，finish_reason 与累计 usage 收尾。
- * 收到 `[DONE]` 结束；中止请求时抛出 signal 的 AbortError。
+ * reasoning_content → thinking 块，content → text 块，工具调用分片拼好后按原子块下发，
+ * finish_reason 与累计 usage 收尾。收到 `[DONE]` 结束；中止请求时抛出 signal 的 AbortError。
  */
 export async function* streamZhipuMessage(
   apiKey: string,
@@ -356,6 +302,8 @@ export async function* streamZhipuMessage(
   let stopReason: StopReason | undefined
   let usage: MessageUsage | undefined
   let done = false
+  /** 工具调用的分片：index → 已拼好的 id、函数名与参数 JSON */
+  const toolCalls = new Map<number, { id: string; name: string; args: string }>()
 
   for await (const { data } of readServerSentEvents(response.body, signal)) {
     if (data.trim() === '[DONE]') {
@@ -427,6 +375,27 @@ export async function* streamZhipuMessage(
         delta: { type: 'text_delta', text: content },
       }
     }
+    // OpenAI 的工具调用分片：id 与函数名只在首个分片出现，arguments 逐片拼接。
+    if (Array.isArray(delta.tool_calls)) {
+      for (const item of delta.tool_calls) {
+        if (!isRecord(item) || !Number.isSafeInteger(item.index)) {
+          continue
+        }
+        const index = item.index as number
+        const call = toolCalls.get(index) ?? { id: '', name: '', args: '' }
+        const fn = isRecord(item.function) ? item.function : {}
+        if (typeof item.id === 'string' && item.id) {
+          call.id = item.id
+        }
+        if (typeof fn.name === 'string' && fn.name) {
+          call.name = fn.name
+        }
+        if (typeof fn.arguments === 'string') {
+          call.args += fn.arguments
+        }
+        toolCalls.set(index, call)
+      }
+    }
     stopReason = toStopReason(choice.finish_reason) ?? stopReason
   }
 
@@ -439,6 +408,23 @@ export async function* streamZhipuMessage(
   }
   if (thinkingIndex !== null && !thinkingClosed) {
     yield { type: 'content_block_stop', index: thinkingIndex }
+  }
+  // 工具调用不展示流式参数：拼好后作为一个完整块下发，与 Anthropic 的服务端工具块一致。
+  for (const [index, call] of [...toolCalls].sort(([a], [b]) => a - b)) {
+    const id = call.id || `call_${index}`
+    let input: unknown = {}
+    try {
+      input = call.args ? JSON.parse(call.args) : {}
+    } catch {
+      input = {}
+    }
+    yield {
+      type: 'content_block_start',
+      index: nextIndex,
+      content_block: { type: 'tool_use', id, name: call.name, input },
+    }
+    yield { type: 'content_block_stop', index: nextIndex }
+    nextIndex += 1
   }
   yield {
     type: 'message_delta',
