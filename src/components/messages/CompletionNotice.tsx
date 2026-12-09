@@ -6,7 +6,7 @@ import { IconCheckOutline16, IconCloseOutline16 } from '../base/icons.js'
 import { requestScrollTo } from './scrollTarget.js'
 import styles from './CompletionNotice.module.css'
 
-/** 回答生成完成的右下角通知：点击后跳到对应会话的提问或回答 */
+/** 回答生成完成的右上角通知：点击后跳到对应会话的提问或回答 */
 export const CompletionNotice = () => {
   const t = useTranslate()
   const notice = useCompletionNotice((state) => state.notice)

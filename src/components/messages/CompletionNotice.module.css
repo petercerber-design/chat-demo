@@ -1,8 +1,8 @@
-/* 回答完成通知：右下角卡片，点击定位到对应提问 / 回答 */
+/* 回答完成通知：右上角卡片，点击定位到对应提问 / 回答 */
 .notice {
   position: fixed;
+  top: calc(16px + env(safe-area-inset-top));
   right: 24px;
-  bottom: 176px;
   z-index: 1500;
   display: flex;
   align-items: flex-start;
@@ -86,17 +86,19 @@
   margin-top: 0;
 }
 
+/* 从右上角滑入 */
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(-8px);
   }
 }
 
 @media not all and (min-width: 768px) {
   .notice {
+    /* 顶栏高 60px，通知落在顶栏下方，避免盖住「新对话」按钮 */
+    top: calc(68px + env(safe-area-inset-top));
     right: 16px;
-    bottom: calc(env(safe-area-inset-bottom) + 168px);
     left: 16px;
     width: auto;
     max-width: none;
