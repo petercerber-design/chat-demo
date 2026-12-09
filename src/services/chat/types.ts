@@ -142,6 +142,27 @@ export type ReplyBlock =
  */
 export type ReplyStatus = 'pending' | 'streaming' | 'done' | 'stopped' | 'error'
 
+/** 校验过程的一步：作答 / 修改回答，或某个校验模型给出的评审 */
+export type ValidationTurn = {
+  /** 轮次，从 1 开始 */
+  round: number
+  /** 该步骤使用的模型 */
+  model: ChatModel
+  /** answer：作答或修改回答；check：校验模型的评审 */
+  kind: 'answer' | 'check'
+  /** 该步骤的思考过程，展示时默认折叠；校验请求不会收到思考内容 */
+  thinking: string
+  /** 回答正文（answer）或评审意见（check） */
+  text: string
+  /** 校验结论；仅 check 步骤有 */
+  passed?: boolean
+  /** 该步骤正在生成（只有进行中的最后一步为 true） */
+  streaming?: boolean
+  /** 正在输出思考、还没有正文：流式期间展开思考，开始正文或步骤结束后收起 */
+  thinkingStreaming?: boolean
+  createdAt: number
+}
+
 export type AssistantMessage = MessageBranch & {
   id: string
   role: 'assistant'
@@ -154,6 +175,20 @@ export type AssistantMessage = MessageBranch & {
   search?: boolean
   /** 本轮请求的系统信息快照；各回答版本独立保存，续写沿用。历史消息中缺省的快照保持为空。 */
   latestReminder?: string
+  /** 校验模式的执行进度：重新生成后重新记录 */
+  validation?: {
+    /** 当前轮次，从 1 开始 */
+    round: number
+    maxRounds: number
+    /** 正在校验的模型；修改回答时为作答模型 */
+    model: ChatModel
+    /** 已通过校验 */
+    passed: boolean
+    /** 正在按校验意见修改回答 */
+    revising?: boolean
+  }
+  /** 校验过程记录：每一轮作答 / 校验的思考与正文，按执行顺序排列 */
+  validationTurns?: ValidationTurn[]
   /** 是否允许作为续写前缀；仍需满足回复状态与内容限制。 */
   prefix: boolean
   status: ReplyStatus
@@ -183,6 +218,8 @@ export type Session = {
   provider?: ModelProvider
   /** 会话使用的模型；旧数据缺省时按 deepseek-v4-pro 处理。 */
   model?: ChatModel
+  /** 会话使用的校验模式；null 或未记录表示使用普通模型。 */
+  validationModeId?: string | null
   createdAt: number
   updatedAt: number
   /** 包含所有分支的消息，按创建顺序存储。 */
@@ -195,11 +232,13 @@ export type Session = {
 export type SessionSummary = Pick<Session, 'id' | 'title' | 'createdAt' | 'updatedAt'> & {
   provider: ModelProvider
   model: ChatModel
+  validationModeId: string | null
 }
 
 export type SessionMeta = Pick<Session, 'id' | 'title' | 'createdAt' | 'updatedAt'> & {
   provider?: ModelProvider
   model?: ChatModel
+  validationModeId?: string | null
 }
 
 /** 显式提取字段，避免将完整会话的消息带进列表。旧记录没有模型字段时按 DeepSeek V4 Pro 处理。 */
@@ -210,4 +249,5 @@ export const toSessionSummary = (session: SessionMeta): SessionSummary => ({
   updatedAt: session.updatedAt,
   provider: getSessionProvider(session),
   model: getSessionModel(session),
+  validationModeId: session.validationModeId ?? null,
 })

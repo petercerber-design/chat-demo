@@ -9,7 +9,9 @@ import {
   IconLoadingOutline16,
   IconModelOutline16,
   IconSettingsOutline16,
+  IconTrashOutline16,
   IconUploadOutline14,
+  IconValidationOutline16,
 } from '../base/icons.js'
 import {
   BackupError,
@@ -18,7 +20,9 @@ import {
   importHistory,
 } from '../../services/chat/backup.js'
 import {
+  addValidationMode,
   MODEL_CONFIG_LIMITS,
+  removeValidationMode,
   resetModelConfig,
   setFileRetryBaseDelay,
   setFileRetryLimit,
@@ -32,9 +36,13 @@ import {
   setSystemPrompt,
   setTemperature,
   setZhipuParseTool,
+  updateValidationMode,
   useModelConfig,
   type SafetyCheckLevel,
 } from '../../services/chat/config.js'
+import { VALIDATION_MODE_LIMITS, type ValidationMode } from '../../services/chat/validation.js'
+import { MODEL_OPTIONS } from '../../services/chat/models.js'
+import { IconButton } from '../base/IconButton.js'
 import type { ReasoningEffort, ZhipuParseTool } from '../../services/api/zhipu.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useChatStore } from '../../services/chat/store.js'
@@ -73,6 +81,11 @@ const sections: { value: SettingsSection; label: TranslationKey; icon: ReactNode
     value: 'model',
     label: 'settingDialogAsideModelOptionLabel',
     icon: <IconModelOutline16 />,
+  },
+  {
+    value: 'validation',
+    label: 'settingDialogAsideValidationOptionLabel',
+    icon: <IconValidationOutline16 />,
   },
   {
     value: 'general',
@@ -134,6 +147,8 @@ const SettingsContent = ({
               <TtsVoiceSetting />
               <LocationSetting />
             </>
+          ) : section === 'validation' ? (
+            <ValidationSettings />
           ) : section === 'model' ? (
             <>
               <SettingGroup title={t('settingsModelGroupCommon')} />
@@ -678,6 +693,210 @@ const ResetModelSetting = () => {
         </Button>
       }
     />
+  )
+}
+
+/** 校验模式设置：可新增多个模式，每个模式包含模型列表、校验提示词与最大校验轮数 */
+const ValidationSettings = () => {
+  const t = useTranslate()
+  const validationModes = useModelConfig((state) => state.validationModes)
+  const selectedModeId = useModelConfig((state) => state.validationModeId)
+  return (
+    <>
+      <SettingGroup title={t('settingsValidationGroupModes')} />
+      <div className={styles.validationIntro}>{t('settingsValidationDescription')}</div>
+      {validationModes.length === 0 ? (
+        <div className={styles.validationEmpty}>{t('settingsValidationEmpty')}</div>
+      ) : (
+        validationModes.map((mode) => (
+          <ValidationModeEditor key={mode.id} mode={mode} selected={mode.id === selectedModeId} />
+        ))
+      )}
+      <div className={styles.validationActions}>
+        <Button variant="outlined" size="m" onClick={() => addValidationMode()}>
+          {t('settingsValidationAddAction')}
+        </Button>
+      </div>
+      <SettingGroup title={t('settingsValidationGroupFlow')} />
+      <div className={styles.validationIntro}>{t('settingsValidationFlow')}</div>
+    </>
+  )
+}
+
+/**
+ * 单个校验模式：第一个模型作答，其余模型依次校验。
+ * 至少保留一个作答模型和一个校验模型；名称与提示词在失焦后写入设置。
+ */
+const ValidationModeEditor = ({ mode, selected }: { mode: ValidationMode; selected: boolean }) => {
+  const t = useTranslate()
+  const modelOptions = MODEL_OPTIONS.map((option) => ({
+    value: option.model,
+    label: `${option.providerName} · ${option.model}`,
+  }))
+  const setModelAt = (index: number, model: ValidationMode['models'][number]) =>
+    updateValidationMode(mode.id, (current) => ({
+      ...current,
+      models: current.models.map((item, itemIndex) => (itemIndex === index ? model : item)),
+    }))
+  const addModel = () =>
+    updateValidationMode(mode.id, (current) => ({
+      ...current,
+      models: [...current.models, current.models.at(-1) ?? current.models[0]],
+    }))
+  const removeModel = (index: number) =>
+    updateValidationMode(mode.id, (current) => ({
+      ...current,
+      models: current.models.filter((_, itemIndex) => itemIndex !== index),
+    }))
+  return (
+    <div className={clsx(styles.validationCard, selected && styles.validationCardSelected)}>
+      <div className={styles.validationCardHead}>
+        <ValidationNameInput mode={mode} />
+        <Button
+          variant="dangerOutlined"
+          size="s"
+          className={styles.validationDelete}
+          onClick={() => removeValidationMode(mode.id)}
+        >
+          {t('delete')}
+        </Button>
+      </div>
+      <div className={styles.validationField}>
+        <div className={styles.label}>{t('settingsValidationModels')}</div>
+        <div className={styles.description}>{t('settingsValidationModelsDescription')}</div>
+        <div className={styles.validationModels}>
+          {mode.models.map((model, index) => (
+            <div key={`${mode.id}-${index}`} className={styles.validationModelRow}>
+              <span className={styles.validationRole}>
+                {index === 0
+                  ? t('settingsValidationAnswerModel')
+                  : t('settingsValidationCheckModel', { index })}
+              </span>
+              <Select
+                ariaLabel={t(
+                  index === 0 ? 'settingsValidationAnswerModel' : 'settingsValidationCheckModel',
+                  { index }
+                )}
+                className={styles.validationModelSelect}
+                value={model}
+                options={modelOptions}
+                onChange={(value) => setModelAt(index, value)}
+              />
+              <IconButton
+                icon={<IconTrashOutline16 />}
+                tooltip={t('settingsValidationRemoveModel')}
+                disabled={mode.models.length <= VALIDATION_MODE_LIMITS.models.min}
+                onClick={() => removeModel(index)}
+              />
+            </div>
+          ))}
+          <Button
+            variant="outlined"
+            size="s"
+            disabled={mode.models.length >= VALIDATION_MODE_LIMITS.models.max}
+            onClick={addModel}
+          >
+            {t('settingsValidationAddModel')}
+          </Button>
+        </div>
+      </div>
+      <ValidationPromptInput mode={mode} />
+      <ValidationRoundsInput mode={mode} />
+    </div>
+  )
+}
+
+/** 校验模式名称：输入时只改本地草稿，失焦或回车后写入设置；空名称保留原名 */
+const ValidationNameInput = ({ mode }: { mode: ValidationMode }) => {
+  const t = useTranslate()
+  const [draft, setDraft] = useState(mode.name)
+  useEffect(() => setDraft(mode.name), [mode.name])
+  const commit = () => {
+    const name = draft.trim()
+    if (!name) {
+      setDraft(mode.name)
+      return
+    }
+    if (name !== mode.name) {
+      updateValidationMode(mode.id, (current) => ({ ...current, name }))
+    }
+  }
+  return (
+    <input
+      type="text"
+      className={styles.nameInput}
+      aria-label={t('settingsValidationName')}
+      placeholder={t('settingsValidationNamePlaceholder')}
+      value={draft}
+      maxLength={60}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
+
+/** 校验提示词：输入时只改本地草稿，失焦后写入设置 */
+const ValidationPromptInput = ({ mode }: { mode: ValidationMode }) => {
+  const t = useTranslate()
+  const [draft, setDraft] = useState(mode.prompt)
+  useEffect(() => setDraft(mode.prompt), [mode.prompt])
+  return (
+    <div className={styles.validationField}>
+      <div className={styles.label}>{t('settingsValidationPrompt')}</div>
+      <div className={styles.description}>{t('settingsValidationPromptDescription')}</div>
+      <textarea
+        className={styles.promptInput}
+        aria-label={t('settingsValidationPrompt')}
+        value={draft}
+        spellCheck={false}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          if (draft !== mode.prompt) {
+            updateValidationMode(mode.id, (current) => ({ ...current, prompt: draft }))
+          }
+        }}
+      />
+    </div>
+  )
+}
+
+/** 最大校验轮数：一轮包含全部校验模型依次校验 */
+const ValidationRoundsInput = ({ mode }: { mode: ValidationMode }) => {
+  const t = useTranslate()
+  const [draft, setDraft] = useState(String(mode.maxRounds))
+  useEffect(() => setDraft(String(mode.maxRounds)), [mode.maxRounds])
+  const { min, max } = VALIDATION_MODE_LIMITS.maxRounds
+  return (
+    <div className={styles.validationField}>
+      <div className={styles.label}>{t('settingsValidationMaxRounds')}</div>
+      <div className={styles.description}>{t('settingsValidationMaxRoundsDescription')}</div>
+      <input
+        type="number"
+        className={styles.numberInput}
+        aria-label={t('settingsValidationMaxRounds')}
+        value={draft}
+        min={min}
+        max={max}
+        step={1}
+        onChange={(event) => {
+          const next = event.target.value
+          setDraft(next)
+          const parsed = Number(next)
+          if (next.trim() !== '' && Number.isFinite(parsed)) {
+            const value = Math.min(Math.max(Math.round(parsed), min), max)
+            if (value !== mode.maxRounds) {
+              updateValidationMode(mode.id, (current) => ({ ...current, maxRounds: value }))
+            }
+          }
+        }}
+        onBlur={() => setDraft(String(mode.maxRounds))}
+      />
+    </div>
   )
 }
 

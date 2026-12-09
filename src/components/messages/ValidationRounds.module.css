@@ -1,0 +1,220 @@
+.container {
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background-color: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: -2px;
+  }
+}
+
+.headerIcon {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.headerText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+
+  & + & {
+    border-top: 1px solid var(--dsw-alias-border-l2);
+  }
+}
+
+.turnHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.badge {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-interactive-bg-hover);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.answerBadge {
+  color: var(--dsw-alias-brand-text);
+}
+
+.checkBadge {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.round {
+  flex-shrink: 0;
+}
+
+.model {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.verdict {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.passed {
+  color: #12a36e;
+  background-color: rgba(18, 163, 110, 0.12);
+}
+
+.failed {
+  color: var(--dsw-alias-state-error-primary);
+  background-color: var(--dsw-alias-interactive-bg-hover-danger);
+}
+
+.thinking {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.thinkingToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 2px 6px 2px 2px;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    color: var(--dsw-alias-label-secondary);
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: 1px;
+  }
+}
+
+.thinkingBody {
+  padding-left: 8px;
+  border-left: 2px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.body {
+  font-size: 13px;
+  line-height: 20px;
+
+  :global(.ds-assistant-message-main-content) {
+    padding-bottom: 0;
+  }
+}
+
+/* 展开校验过程时固定在右上角的关闭按钮；关闭后滚到该回答底部 */
+.floatClose {
+  position: fixed;
+  top: 76px;
+  right: 20px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 17px;
+  background-color: var(--dsw-specific-menu);
+  box-shadow:
+    0 0 1px 0 rgba(0, 0, 0, 0.2),
+    0 2px 8px 0 rgba(0, 0, 0, 0.12);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: 1px;
+  }
+
+  > svg {
+    flex-shrink: 0;
+  }
+}
+
+@media not all and (min-width: 768px) {
+  .floatClose {
+    top: 68px;
+    right: 12px;
+    height: 32px;
+    border-radius: 16px;
+    font-size: 12px;
+  }
+}

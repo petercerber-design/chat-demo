@@ -560,6 +560,138 @@
   width: 100%;
 }
 
+.validationIntro {
+  flex-shrink: 0;
+  padding-bottom: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.validationEmpty {
+  flex-shrink: 0;
+  padding: 12px 0 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.validationCard {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+}
+
+.validationCardSelected {
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.validationCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nameInput {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  background-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  outline: none;
+  transition: border-color var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  &:focus {
+    border-color: var(--dsw-alias-brand-primary);
+  }
+
+  &::placeholder {
+    color: var(--dsw-alias-label-caption);
+  }
+}
+
+.validationDelete {
+  flex-shrink: 0;
+}
+
+.validationField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.validationModels {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.validationModelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.validationRole {
+  flex-shrink: 0;
+  width: 72px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.validationModelSelect {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  min-width: 0;
+  max-width: 260px;
+}
+
+.validationActions {
+  display: flex;
+  flex-shrink: 0;
+  padding: 4px 0 12px;
+}
+
+@media not all and (min-width: 768px) {
+  .validationCard {
+    padding: 10px;
+  }
+
+  .validationModelRow {
+    flex-wrap: wrap;
+  }
+
+  .validationRole {
+    width: auto;
+  }
+
+  .validationModelSelect {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .nameInput {
+    height: 44px;
+    border-radius: 22px;
+  }
+}
+
 @media not all and (min-width: 768px) {
   .deleteActions > button {
     min-height: 44px;

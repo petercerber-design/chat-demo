@@ -1,4 +1,8 @@
-import { IconMenuOutline20, IconNewChatOutline20 } from '../base/icons.js'
+import {
+  IconMenuOutline20,
+  IconNewChatOutline20,
+  IconValidationOutline16,
+} from '../base/icons.js'
 import { useTranslate } from '../../i18n/index.js'
 import { getProviderName, providerOf, type ModelProvider } from '../../services/chat/models.js'
 import { newChat } from '../../services/chat/store.js'
@@ -13,10 +17,15 @@ export const MobileHeader = ({
   title,
   model,
   provider,
+  validationModeName,
+  validationModeModels,
 }: {
   title?: string
   model?: ChatModel
   provider?: ModelProvider
+  /** 会话选择的校验模式名称；存在时优先显示模式而不是模型 */
+  validationModeName?: string
+  validationModeModels?: ChatModel[]
 }) => {
   const t = useTranslate()
   const modelProvider = model === undefined ? undefined : (provider ?? providerOf(model))
@@ -33,7 +42,17 @@ export const MobileHeader = ({
         <>
           <div className={styles.titles}>
             <div className={styles.title}>{title}</div>
-            {model === undefined || modelProvider === undefined ? null : (
+            {validationModeName !== undefined ? (
+              <div
+                className={styles.model}
+                title={`${t('validationMode')}: ${validationModeName}${
+                  validationModeModels?.length ? ` (${validationModeModels.join(' → ')})` : ''
+                }`}
+              >
+                <IconValidationOutline16 />
+                <span className={styles.modelName}>{validationModeName}</span>
+              </div>
+            ) : model === undefined || modelProvider === undefined ? null : (
               <div
                 className={styles.model}
                 title={`${t('settingsModelName')}: ${getProviderName(modelProvider)} · ${model}`}

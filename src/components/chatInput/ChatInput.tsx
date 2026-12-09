@@ -53,6 +53,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const { text, attachments } = draft
   const setText = (value: string) => setDraftText(sessionId, value)
   const configModel = useModelConfig((state) => state.model)
+  const validationModes = useModelConfig((state) => state.validationModes)
+  const configValidationModeId = useModelConfig((state) => state.validationModeId)
   // 已保存的会话使用自己的模型；列表摘要已为旧记录补上默认值。
   const sessionModel = useChatStore((state) => {
     if (sessionId === null) {
@@ -63,7 +65,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       state.sessions.find((item) => item.id === sessionId)?.model
     )
   })
-  const model = sessionModel ?? configModel
+  const sessionValidationModeId = useChatStore((state) => {
+    if (sessionId === null) {
+      return null
+    }
+    return (
+      state.sessionCache[sessionId]?.validationModeId ??
+      state.sessions.find((item) => item.id === sessionId)?.validationModeId ??
+      null
+    )
+  })
+  const validationModeId = sessionId === null ? configValidationModeId : sessionValidationModeId
+  // 选择校验模式时，由校验模型列表的第一个模型作答
+  const validationMode = validationModes.find((mode) => mode.id === validationModeId) ?? null
+  const model = validationMode?.models[0] ?? sessionModel ?? configModel
   const provider = providerOf(model)
   // 附件上传结果按服务商区分：切换服务商后需要等重新上传完成才能发送
   const draftReady = useUploads(
@@ -268,7 +283,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             </Tooltip>
           </div>
           <div className={styles.right}>
-            <ModelPicker sessionId={sessionId} model={model} disabled={importingHistory} />
+            <ModelPicker
+              sessionId={sessionId}
+              model={model}
+              validationModeId={validationMode?.id ?? null}
+              disabled={importingHistory}
+            />
             <VoiceButton
               status={voice.status}
               disabled={!voice.available}

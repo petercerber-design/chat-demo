@@ -76,6 +76,8 @@ export const MessageList = ({
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const stickyRef = useRef(true)
+  /** 展开校验过程等场景暂停跟随底部；用户主动回到底部或关闭过程面板后解除 */
+  const holdRef = useRef(false)
   const scrollTopRef = useRef(0)
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
   const messages = getVisibleMessages(session)
@@ -117,6 +119,7 @@ export const MessageList = ({
 
   /** 强制回到最新消息并恢复跟随：导航按钮与输入框的「回到底部」共用 */
   const jumpToBottom = useCallback(() => {
+    holdRef.current = false
     stickyRef.current = true
     const el = scrollRef.current
     if (el) {
@@ -125,6 +128,48 @@ export const MessageList = ({
     }
     setAtBottom(true)
   }, [])
+
+  /** 展开校验过程时暂停跟随底部，保持当前阅读位置 */
+  const holdScroll = useCallback(() => {
+    holdRef.current = true
+    stickyRef.current = false
+    setAtBottom(false)
+  }, [])
+
+  /** 关闭校验过程后恢复跟随策略（是否跟随由滚动位置决定） */
+  const releaseScroll = useCallback(() => {
+    holdRef.current = false
+  }, [])
+
+  /** 关闭校验过程后把该回答的底部对齐到滚动区域底部 */
+  const scrollToReplyBottom = useCallback((replyId: string) => {
+    holdRef.current = false
+    const scroller = scrollRef.current
+    if (!scroller) {
+      return
+    }
+    const target = scroller.querySelector<HTMLElement>(
+      `[data-reply-id="${CSS.escape(replyId)}"]`
+    )
+    if (!target) {
+      return
+    }
+    const offset = target.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom
+    // 桌面端输入框吸底在滚动区域内，对齐时让出它的高度
+    const footer = scroller.querySelector<HTMLElement>('[data-message-footer]')
+    const inset = footer?.getBoundingClientRect().height ?? 0
+    scroller.scrollTop += offset + inset
+    scrollTopRef.current = scroller.scrollTop
+    const nearBottom =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICKY_THRESHOLD
+    stickyRef.current = nearBottom
+    setAtBottom(nearBottom)
+  }, [])
+
+  // 切换会话时解除暂停，新会话按自己的滚动位置决定是否跟随。
+  useEffect(() => {
+    holdRef.current = false
+  }, [session.id])
 
   // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态。
   useLayoutEffect(() => {
@@ -153,7 +198,7 @@ export const MessageList = ({
       restoreScrollRef.current = null
       return
     }
-    stickyRef.current = true
+    stickyRef.current = !holdRef.current
     scrollToBottom()
   }, [session.id, lastMessageId, scrollToBottom])
 
@@ -187,7 +232,7 @@ export const MessageList = ({
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_THRESHOLD
       // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
       if (nearBottom) {
-        stickyRef.current = true
+        stickyRef.current = !holdRef.current
       } else if (el.scrollTop < scrollTopRef.current) {
         stickyRef.current = false
       }
@@ -360,8 +405,14 @@ export const MessageList = ({
   const uploadRetryId = getUploadRetryId(messages, streaming)
   const navItems = userMessages.slice(navStart, navStart + NAV_VISIBLE_COUNT)
   const scrollControls = useMemo(
-    () => ({ atBottom, scrollToBottom: jumpToBottom }),
-    [atBottom, jumpToBottom]
+    () => ({
+      atBottom,
+      scrollToBottom: jumpToBottom,
+      holdScroll,
+      releaseScroll,
+      scrollToReplyBottom,
+    }),
+    [atBottom, jumpToBottom, holdScroll, releaseScroll, scrollToReplyBottom]
   )
   return (
     <ScrollToBottomContext.Provider value={scrollToBottom}>

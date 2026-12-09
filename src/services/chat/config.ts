@@ -1,8 +1,17 @@
 import { create } from 'zustand'
+import { translate } from '../../i18n/index.js'
+import { createId } from '../../utils/id.js'
 import type { ChatModel } from '../api/types.js'
 import { ZHIPU_PARSE_TOOLS, type ReasoningEffort, type ZhipuParseTool } from '../api/zhipu.js'
 import { SEARCH_COUNT_LIMITS } from '../api/search.js'
 import { isChatModel } from './models.js'
+import {
+  DEFAULT_VALIDATION_PROMPT,
+  DEFAULT_VALIDATION_ROUNDS,
+  normalizeValidationModes,
+  VALIDATION_MODE_LIMITS,
+  type ValidationMode,
+} from './validation.js'
 
 /** 安全审核等级：high 时请求进入扩展模式 */
 export type SafetyCheckLevel = 'low' | 'high'
@@ -28,6 +37,10 @@ export type ModelConfig = {
   safetyCheckLevel: SafetyCheckLevel
   fileRetryLimit: number
   fileRetryBaseDelay: number
+  /** 校验模式：第一个模型作答，其余模型依次校验 */
+  validationModes: ValidationMode[]
+  /** 新对话选中的校验模式；null 表示使用普通模型 */
+  validationModeId: string | null
 }
 
 const KEYS = {
@@ -44,6 +57,8 @@ const KEYS = {
   safetyCheckLevel: 'chat-demo:safety-check-level',
   fileRetryLimit: 'chat-demo:file-retry-limit',
   fileRetryBaseDelay: 'chat-demo:file-retry-base-delay',
+  validationModes: 'chat-demo:validation-modes',
+  validationModeId: 'chat-demo:validation-mode-id',
 } as const
 
 /** 旧版本按智谱内置搜索保存的设置：仅用于迁移搜索条数，重置时一并清除 */
@@ -115,6 +130,8 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   safetyCheckLevel: 'low',
   fileRetryLimit: 3,
   fileRetryBaseDelay: 1000,
+  validationModes: [],
+  validationModeId: null,
 }
 
 const read = (key: string) => {
@@ -198,42 +215,62 @@ const initialSafetyCheckLevel = (): SafetyCheckLevel =>
 const initialSystemPrompt = (): string =>
   read(KEYS.systemPrompt) ?? DEFAULT_MODEL_CONFIG.systemPrompt
 
-/** 本机保存的模型参数，设置弹窗的「模型设置」分组读写这里 */
-export const useModelConfig = create<ModelConfig>(() => ({
-  model: initialModel(),
-  maxTokens: initialNumber(
-    KEYS.maxTokens,
-    DEFAULT_MODEL_CONFIG.maxTokens,
-    MODEL_CONFIG_LIMITS.maxTokens
-  ),
-  systemPrompt: initialSystemPrompt(),
-  temperature: initialTemperature(),
-  zhipuParseTool: initialZhipuParseTool(),
-  reasoningEffort: initialReasoningEffort(),
-  searchCount: initialSearchCount(),
-  searchNeedContent: initialSearchNeedContent(),
-  searchMaxRounds: initialNumber(
-    KEYS.searchMaxRounds,
-    DEFAULT_MODEL_CONFIG.searchMaxRounds,
-    MODEL_CONFIG_LIMITS.searchMaxRounds
-  ),
-  sessionCacheLimit: initialNumber(
-    KEYS.sessionCacheLimit,
-    DEFAULT_MODEL_CONFIG.sessionCacheLimit,
-    MODEL_CONFIG_LIMITS.sessionCacheLimit
-  ),
-  safetyCheckLevel: initialSafetyCheckLevel(),
-  fileRetryLimit: initialNumber(
-    KEYS.fileRetryLimit,
-    DEFAULT_MODEL_CONFIG.fileRetryLimit,
-    MODEL_CONFIG_LIMITS.fileRetryLimit
-  ),
-  fileRetryBaseDelay: initialNumber(
-    KEYS.fileRetryBaseDelay,
-    DEFAULT_MODEL_CONFIG.fileRetryBaseDelay,
-    MODEL_CONFIG_LIMITS.fileRetryBaseDelay
-  ),
-}))
+/** 校验模式列表：格式错误或字段不全的条目直接丢弃 */
+const initialValidationModes = (): ValidationMode[] => {
+  try {
+    return normalizeValidationModes(JSON.parse(read(KEYS.validationModes) ?? 'null'))
+  } catch {
+    return []
+  }
+}
+
+/** 选中的校验模式必须仍然存在；否则新对话回到普通模型 */
+const initialValidationModeId = (modes: ValidationMode[]): string | null => {
+  const saved = read(KEYS.validationModeId)
+  return saved && modes.some((mode) => mode.id === saved) ? saved : null
+}
+
+/** 本机保存的模型参数，设置弹窗的「模型设置」「校验模式」分组读写这里 */
+export const useModelConfig = create<ModelConfig>(() => {
+  const validationModes = initialValidationModes()
+  return {
+    model: initialModel(),
+    maxTokens: initialNumber(
+      KEYS.maxTokens,
+      DEFAULT_MODEL_CONFIG.maxTokens,
+      MODEL_CONFIG_LIMITS.maxTokens
+    ),
+    systemPrompt: initialSystemPrompt(),
+    temperature: initialTemperature(),
+    zhipuParseTool: initialZhipuParseTool(),
+    reasoningEffort: initialReasoningEffort(),
+    searchCount: initialSearchCount(),
+    searchNeedContent: initialSearchNeedContent(),
+    searchMaxRounds: initialNumber(
+      KEYS.searchMaxRounds,
+      DEFAULT_MODEL_CONFIG.searchMaxRounds,
+      MODEL_CONFIG_LIMITS.searchMaxRounds
+    ),
+    sessionCacheLimit: initialNumber(
+      KEYS.sessionCacheLimit,
+      DEFAULT_MODEL_CONFIG.sessionCacheLimit,
+      MODEL_CONFIG_LIMITS.sessionCacheLimit
+    ),
+    safetyCheckLevel: initialSafetyCheckLevel(),
+    fileRetryLimit: initialNumber(
+      KEYS.fileRetryLimit,
+      DEFAULT_MODEL_CONFIG.fileRetryLimit,
+      MODEL_CONFIG_LIMITS.fileRetryLimit
+    ),
+    fileRetryBaseDelay: initialNumber(
+      KEYS.fileRetryBaseDelay,
+      DEFAULT_MODEL_CONFIG.fileRetryBaseDelay,
+      MODEL_CONFIG_LIMITS.fileRetryBaseDelay
+    ),
+    validationModes,
+    validationModeId: initialValidationModeId(validationModes),
+  }
+})
 
 /** 请求与缓存实际使用的参数：系统提示词留空时回落到内置默认值 */
 export const getModelConfig = (): ModelConfig => {
@@ -319,9 +356,74 @@ export const setFileRetryBaseDelay = (fileRetryBaseDelay: number) => {
   useModelConfig.setState({ fileRetryBaseDelay: value })
 }
 
+/** 保存校验模式列表；当前选中的模式被删除时同时清除选择 */
+const saveValidationModes = (validationModes: ValidationMode[]) => {
+  write(KEYS.validationModes, validationModes.length > 0 ? JSON.stringify(validationModes) : null)
+  const current = useModelConfig.getState().validationModeId
+  const validationModeId = validationModes.some((mode) => mode.id === current) ? current : null
+  if (validationModeId !== current) {
+    write(KEYS.validationModeId, null)
+  }
+  useModelConfig.setState({ validationModes, validationModeId })
+}
+
+/** 新增校验模式：当前模型作答，另配一个模型校验；返回新模式 ID 供设置界面定位 */
+export const addValidationMode = (): string => {
+  const { validationModes, model } = useModelConfig.getState()
+  const answerer = model
+  // 校验模型优先取另一个 DeepSeek 模型，只有一个 Key 时也能直接使用
+  const validator: ChatModel = answerer === 'deepseek-flash' ? 'deepseek-v4-pro' : 'deepseek-flash'
+  const mode: ValidationMode = {
+    id: createId(),
+    name: translate('settingsValidationDefaultName', { index: validationModes.length + 1 }),
+    models: [answerer, validator],
+    prompt: DEFAULT_VALIDATION_PROMPT,
+    maxRounds: DEFAULT_VALIDATION_ROUNDS,
+  }
+  saveValidationModes([...validationModes, mode])
+  return mode.id
+}
+
+/** 修改单个校验模式：名称截断，模型数量与轮数夹到允许范围 */
+export const updateValidationMode = (
+  id: string,
+  update: (mode: ValidationMode) => ValidationMode
+) => {
+  const validationModes = useModelConfig.getState().validationModes.map((mode) => {
+    if (mode.id !== id) {
+      return mode
+    }
+    const next = update(mode)
+    return {
+      ...next,
+      id,
+      name: next.name.slice(0, 60),
+      models: next.models.slice(0, VALIDATION_MODE_LIMITS.models.max),
+      maxRounds: clamp(next.maxRounds, VALIDATION_MODE_LIMITS.maxRounds),
+    }
+  })
+  saveValidationModes(validationModes)
+}
+
+export const removeValidationMode = (id: string) => {
+  saveValidationModes(useModelConfig.getState().validationModes.filter((mode) => mode.id !== id))
+}
+
+/** 新对话使用的校验模式；null 表示普通模型 */
+export const setValidationModeId = (id: string | null) => {
+  const validationModeId =
+    id && useModelConfig.getState().validationModes.some((mode) => mode.id === id) ? id : null
+  write(KEYS.validationModeId, validationModeId)
+  useModelConfig.setState({ validationModeId })
+}
+
 /** 恢复初始默认值：清掉本机保存的键（含旧版搜索设置），下次打开页面也回到默认 */
 export const resetModelConfig = () => {
-  Object.values(KEYS).forEach((key) => write(key, null))
+  // 校验模式是用户配置的内容，不随模型参数一起恢复
+  Object.values(KEYS)
+    .filter((key) => key !== KEYS.validationModes && key !== KEYS.validationModeId)
+    .forEach((key) => write(key, null))
   LEGACY_KEYS.forEach((key) => write(key, null))
-  useModelConfig.setState(DEFAULT_MODEL_CONFIG)
+  const { validationModes, validationModeId } = useModelConfig.getState()
+  useModelConfig.setState({ ...DEFAULT_MODEL_CONFIG, validationModes, validationModeId })
 }

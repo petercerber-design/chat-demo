@@ -39,6 +39,19 @@ declare const styles: {
   readonly "importConfirmText": string;
   readonly "deleteConfirm": string;
   readonly "deleteActions": string;
+  readonly "validationIntro": string;
+  readonly "validationEmpty": string;
+  readonly "validationCard": string;
+  readonly "validationCardSelected": string;
+  readonly "validationCardHead": string;
+  readonly "nameInput": string;
+  readonly "validationDelete": string;
+  readonly "validationField": string;
+  readonly "validationModels": string;
+  readonly "validationModelRow": string;
+  readonly "validationRole": string;
+  readonly "validationModelSelect": string;
+  readonly "validationActions": string;
 };
 export = styles;
 

@@ -1,0 +1,23 @@
+declare const styles: {
+  readonly "container": string;
+  readonly "header": string;
+  readonly "headerIcon": string;
+  readonly "headerText": string;
+  readonly "list": string;
+  readonly "turn": string;
+  readonly "turnHead": string;
+  readonly "badge": string;
+  readonly "answerBadge": string;
+  readonly "checkBadge": string;
+  readonly "round": string;
+  readonly "model": string;
+  readonly "verdict": string;
+  readonly "passed": string;
+  readonly "failed": string;
+  readonly "thinking": string;
+  readonly "thinkingToggle": string;
+  readonly "thinkingBody": string;
+  readonly "body": string;
+  readonly "floatClose": string;
+};
+export = styles;

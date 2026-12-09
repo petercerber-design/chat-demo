@@ -1,8 +1,10 @@
 import clsx from 'clsx'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
+import { useModelConfig } from '../../services/chat/config.js'
 import { getProviderName, getSessionModel, getSessionProvider } from '../../services/chat/models.js'
 import type { Session } from '../../services/chat/types.js'
+import { IconValidationOutline16 } from '../base/icons.js'
 import { ProviderIcon } from '../base/ProviderIcon.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
 import { MessageList } from '../messages/MessageList.js'
@@ -21,34 +23,58 @@ export const SessionView = ({
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
+  const validationModes = useModelConfig((state) => state.validationModes)
   const title = session.title || t('untitledChat')
   const model = getSessionModel(session)
   const provider = getSessionProvider(session)
+  // 会话选择的校验模式：左上角优先显示模式名称
+  const validationMode = session.validationModeId
+    ? validationModes.find((item) => item.id === session.validationModeId)
+    : undefined
+  const validationModeName = validationMode
+    ? validationMode.name || t('validationMode')
+    : undefined
   return (
     <div className={styles.view}>
       {isMobile ? (
-        <MobileHeader title={title} model={model} provider={provider} />
+        <MobileHeader
+          title={title}
+          model={model}
+          provider={provider}
+          validationModeName={validationModeName}
+          validationModeModels={validationMode?.models}
+        />
       ) : (
         <div className={styles.header}>
           <div className={clsx(styles.title, siderCollapsed && styles.withCollapsedSider)}>
             {title}
           </div>
-          <div
-            className={styles.model}
-            title={`${t('settingsModelName')}: ${getProviderName(provider)} · ${model}`}
-          >
-            <ProviderIcon provider={provider} size={14} />
-            <span className={styles.providerName}>{getProviderName(provider)}</span>
-            <span className={styles.divider}>·</span>
-            <span className={styles.modelName}>{model}</span>
-          </div>
+          {validationMode && validationModeName ? (
+            <div
+              className={styles.model}
+              title={`${t('validationMode')}: ${validationModeName} (${validationMode.models.join(' → ')})`}
+            >
+              <IconValidationOutline16 />
+              <span className={styles.modelName}>{validationModeName}</span>
+            </div>
+          ) : (
+            <div
+              className={styles.model}
+              title={`${t('settingsModelName')}: ${getProviderName(provider)} · ${model}`}
+            >
+              <ProviderIcon provider={provider} size={14} />
+              <span className={styles.providerName}>{getProviderName(provider)}</span>
+              <span className={styles.divider}>·</span>
+              <span className={styles.modelName}>{model}</span>
+            </div>
+          )}
         </div>
       )}
       <MessageList
         session={session}
         streaming={streaming}
         footer={
-          <div className={styles.inputContainer}>
+          <div className={styles.inputContainer} data-message-footer>
             <ChatInput sessionId={session.id} />
             <div className={styles.caveat}>{t('contentCaveat')}</div>
           </div>

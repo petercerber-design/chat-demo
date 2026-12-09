@@ -335,6 +335,7 @@ export const getPendingToolUses = (blocks: ReplyBlock[]): ClientToolUsePart[] =>
  * 把本轮已经完成的客户端工具往返拼进请求：
  * assistant（思考 / 正文 / tool_use）→ user（tool_result）→ …，
  * 末尾尚未产生结果的 assistant 内容不发送，交回模型继续生成。
+ * 同一条 assistant 消息里的并行工具调用，其结果必须全部放在紧随其后的同一条 user 消息里。
  */
 export const appendClientToolMessages = (
   messages: MessageParam[],
@@ -346,13 +347,15 @@ export const appendClientToolMessages = (
   let text: TextBlockParam | null = null
   /** 当前工具结果消息；同一轮的多个结果放在同一条 user 消息里 */
   let toolResults: (FileBlockParam | TextBlockParam | ToolResultBlockParam)[] | null = null
+  /** 落盘已累积的 assistant 块，返回是否真的新增了一条 assistant 消息 */
   const flushAssistant = () => {
     text = null
-    toolResults = null
-    if (assistant.length > 0) {
-      messages.push({ role: 'assistant', content: assistant })
+    if (assistant.length === 0) {
+      return false
     }
+    messages.push({ role: 'assistant', content: assistant })
     assistant = []
+    return true
   }
   const pushText = (value: string) => {
     if (text) {
@@ -392,7 +395,12 @@ export const appendClientToolMessages = (
     } else if (block.type === 'tool_use') {
       assistant.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input })
     } else if (block.type === 'tool_result') {
-      flushAssistant()
+      // 同一条 assistant 消息的多个结果属于同一条 user 消息：只有中途真的产生了新的
+      // assistant 内容（另一个工具往返轮次）才另起一条，否则并行调用的第二个结果会单独
+      // 成为一条 user 消息，服务端会以「tool_use 缺少紧随其后的 tool_result」拒绝请求。
+      if (flushAssistant()) {
+        toolResults = null
+      }
       pushToolResult({
         type: 'tool_result',
         tool_use_id: block.tool_use_id,

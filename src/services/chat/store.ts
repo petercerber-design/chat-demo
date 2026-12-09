@@ -7,8 +7,9 @@ import {
   ZHIPU_MODEL,
   type ChatModel,
   type CreateMessageRequest,
+  type MessageParam,
 } from '../api/types.js'
-import { streamZhipuMessage } from '../api/zhipu.js'
+import { streamZhipuMessage, type ZhipuMessage } from '../api/zhipu.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
   cancelUpload,
@@ -20,7 +21,7 @@ import {
 } from '../attachments.js'
 import { getProviderApiKey, useSettings } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
-import { getModelConfig, setModel, useModelConfig } from './config.js'
+import { getModelConfig, setModel, setValidationModeId, useModelConfig } from './config.js'
 import * as db from './db.js'
 import { getSessionModel, getSessionProvider, providerOf, type ModelProvider } from './models.js'
 import { executeClientTool, getClientTools, getZhipuTools } from './tools.js'
@@ -40,10 +41,21 @@ import {
   canContinueReply,
   getContextRounds,
   getPendingToolUses,
+  getReplyText,
   settleReply,
   toRequestMessages,
 } from './reply.js'
 import { appendZhipuToolMessages, createZhipuRequest, toZhipuMessages } from './zhipu.js'
+import { buildReplyView } from './view.js'
+import {
+  buildRevisionInstruction,
+  buildValidationRequest,
+  buildValidationSystemPrompt,
+  findValidationMode,
+  parseValidationVerdict,
+  VALIDATION_MODE_LIMITS,
+  type ValidationMode,
+} from './validation.js'
 import {
   toSessionSummary,
   type AssistantMessage,
@@ -53,6 +65,7 @@ import {
   type SessionMeta,
   type SessionSummary,
   type UserMessage,
+  type ValidationTurn,
 } from './types.js'
 
 /** 阅读链接始终开启，智能搜索开关控制是否另行声明搜索工具（含边想边搜）。 */
@@ -125,8 +138,27 @@ const getStreamController = (id: string) => {
   return Object.hasOwn(streams, id) ? streams[id] : undefined
 }
 
-/** 会话或新对话当前使用的模型；会话详情未加载时读列表摘要。 */
+/** 会话或新对话当前使用的校验模式；只有两个及以上模型时生效。 */
+const getTargetValidationMode = (sessionId: string | null): ValidationMode | undefined => {
+  if (sessionId === null) {
+    return findValidationMode(
+      useModelConfig.getState().validationModes,
+      useModelConfig.getState().validationModeId
+    )
+  }
+  const session = getSession(sessionId)
+  const modeId = session
+    ? session.validationModeId
+    : get().sessions.find((item) => item.id === sessionId)?.validationModeId
+  return findValidationMode(useModelConfig.getState().validationModes, modeId)
+}
+
+/** 会话或新对话当前使用的模型；选择校验模式时由列表第一个模型作答。 */
 const getTargetModel = (sessionId: string | null): ChatModel => {
+  const mode = getTargetValidationMode(sessionId)
+  if (mode) {
+    return mode.models[0]
+  }
   if (sessionId === null) {
     return getModelConfig().model
   }
@@ -142,7 +174,8 @@ const sameSummary = (a: SessionMeta, b: SessionMeta) =>
   a.createdAt === b.createdAt &&
   a.updatedAt === b.updatedAt &&
   getSessionProvider(a) === getSessionProvider(b) &&
-  getSessionModel(a) === getSessionModel(b)
+  getSessionModel(a) === getSessionModel(b) &&
+  (a.validationModeId ?? null) === (b.validationModeId ?? null)
 
 const sessionAccess = new Map<string, number>()
 const unsavedSessions = new Set<string>()
@@ -331,7 +364,19 @@ const settleInterrupted = (session: Session): Session => {
     ...session,
     messages: session.messages.map((m) =>
       m.role === 'assistant' && (m.status === 'pending' || m.status === 'streaming')
-        ? settleReply(m, 'stopped', session.updatedAt)
+        ? settleReply(
+            {
+              ...m,
+              // 中断时正在输出的步骤不再处于流式状态
+              validationTurns: m.validationTurns?.map((turn) =>
+                turn.streaming || turn.thinkingStreaming
+                  ? { ...turn, streaming: false, thinkingStreaming: false }
+                  : turn
+              ),
+            },
+            'stopped',
+            session.updatedAt
+          )
         : m
     ),
   }
@@ -548,6 +593,73 @@ export const selectSession = (id: string) => {
   }
 }
 
+/**
+ * 切换会话使用的校验模式（null 表示退回普通模型）。
+ * 作答模型取校验模型列表的第一个模型；服务商变化时草稿附件按新服务商重新上传。
+ */
+export const setSessionValidationMode = (sessionId: string | null, modeId: string | null) => {
+  if (get().importingHistory) {
+    return
+  }
+  const mode =
+    modeId === null
+      ? undefined
+      : useModelConfig.getState().validationModes.find((item) => item.id === modeId)
+  if (modeId !== null && !mode) {
+    return
+  }
+  const answerer = mode?.models[0]
+  if (answerer) {
+    const provider = providerOf(answerer)
+    if (provider !== providerOf(getTargetModel(sessionId))) {
+      reuploadDraftAttachments(
+        sessionId,
+        getProviderApiKey(useSettings.getState(), provider) ?? '',
+        provider
+      )
+    }
+  }
+  setValidationModeId(mode?.id ?? null)
+  if (answerer) {
+    setModel(answerer)
+  }
+  if (sessionId === null || deletingSessions.has(sessionId)) {
+    return
+  }
+  const session = getSession(sessionId)
+  if (!session) {
+    return
+  }
+  const model = answerer ?? getSessionModel(session)
+  const nextProvider = providerOf(model)
+  const nextModeId = mode?.id ?? null
+  if (
+    (session.validationModeId ?? null) === nextModeId &&
+    session.model === model &&
+    session.provider === nextProvider
+  ) {
+    return
+  }
+  updateSession(sessionId, (current) => ({
+    ...current,
+    validationModeId: nextModeId,
+    model,
+    provider: nextProvider,
+  }))
+  persist(sessionId)
+}
+
+/** 选择普通模型并退出校验模式 */
+export const selectSessionModel = (sessionId: string | null, model: ChatModel) => {
+  if (get().importingHistory) {
+    return
+  }
+  setSessionModel(sessionId, model)
+  if (getTargetValidationMode(sessionId)) {
+    setSessionValidationMode(sessionId, null)
+  }
+}
+
 export const renameSession = (id: string, title: string) => {
   if (get().importingHistory || deletingSessions.has(id)) {
     return
@@ -641,6 +753,7 @@ export const sendMessage = (targetSessionId: string | null) => {
   if (get().importingHistory || !get().ready) {
     return false
   }
+  const validationMode = getTargetValidationMode(targetSessionId)
   const targetModel = getTargetModel(targetSessionId)
   const prepared = prepareDraftMessage(
     getDraft(targetSessionId),
@@ -660,12 +773,13 @@ export const sendMessage = (targetSessionId: string | null) => {
     return false
   }
   if (sessionId === null) {
-    const model = getModelConfig().model
+    const model = targetModel
     const session: Session = {
       id: createId(),
       title: '',
       provider: providerOf(model),
       model,
+      validationModeId: validationMode?.id ?? null,
       createdAt: now,
       updatedAt: now,
       messages: [],
@@ -702,12 +816,13 @@ export const sendMessage = (targetSessionId: string | null) => {
     })),
     createdAt: now,
   }
-  const reply = createReply(getSessionModel(current))
+  const reply = createReply(targetModel)
   updateSession(sessionId, (session) => ({
     ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
     // 旧会话首次继续对话时补上默认模型，导出和后续请求都按会话自己的模型。
-    provider: getSessionProvider(session),
-    model: getSessionModel(session),
+    provider: providerOf(targetModel),
+    model: targetModel,
+    validationModeId: validationMode?.id ?? null,
     updatedAt: now,
   }))
   if (files.length > 0) {
@@ -718,7 +833,7 @@ export const sendMessage = (targetSessionId: string | null) => {
   }
   persist(sessionId)
   clearSentDraft(targetSessionId)
-  void streamReply(sessionId, reply, { history, question })
+  void streamReply(sessionId, reply, { history, question, validationMode })
   return true
 }
 
@@ -739,13 +854,14 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
     return
   }
   const history = path.slice(0, index - 1)
-  const reply = createReply(getSessionModel(session))
+  const validationMode = getTargetValidationMode(sessionId)
+  const reply = createReply(validationMode?.models[0] ?? getSessionModel(session))
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, question.id, [reply]),
     updatedAt: Date.now(),
   }))
   persist(sessionId)
-  void streamReply(sessionId, reply, { history, question })
+  void streamReply(sessionId, reply, { history, question, validationMode })
 }
 
 /** 编辑提问后新增同父版本，保留原文件；旧问题的所有回答与后续对话仍可切回。 */
@@ -771,13 +887,14 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
     files: previous.files,
     createdAt: Date.now(),
   }
-  const reply = createReply(getSessionModel(session))
+  const validationMode = getTargetValidationMode(sessionId)
+  const reply = createReply(validationMode?.models[0] ?? getSessionModel(session))
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, path[index - 1]?.id ?? null, [question, reply]),
     updatedAt: Date.now(),
   }))
   persist(sessionId)
-  void streamReply(sessionId, reply, { history: path.slice(0, index), question })
+  void streamReply(sessionId, reply, { history: path.slice(0, index), question, validationMode })
   return true
 }
 
@@ -853,10 +970,20 @@ export const retryUpload = (sessionId: string, messageId: string) => {
   const reply: AssistantMessage = { ...previous, status: 'pending', error: undefined }
   updateReply(sessionId, reply)
   persist(sessionId)
-  void streamReply(sessionId, reply, { history: path.slice(0, index - 1), question })
+  void streamReply(sessionId, reply, {
+    history: path.slice(0, index - 1),
+    question,
+    validationMode: getTargetValidationMode(sessionId),
+  })
 }
 
-type Request = { history: Message[]; question: UserMessage; prefix?: AssistantMessage }
+type Request = {
+  history: Message[]
+  question: UserMessage
+  prefix?: AssistantMessage
+  /** 本轮使用校验模式：作答完成后由其余模型依次校验 */
+  validationMode?: ValidationMode
+}
 
 type ResolvedAttachment = {
   provider: ModelProvider
@@ -947,6 +1074,7 @@ const refreshRequest = (sessionId: string, request: Request): Request => {
     history: request.history.map(pick),
     question: pick(request.question),
     prefix: request.prefix,
+    validationMode: request.validationMode,
   }
 }
 
@@ -1055,6 +1183,7 @@ const prepareFiles = async (
     history: request.history.map(resolve),
     question: resolve(request.question),
     prefix: request.prefix,
+    validationMode: request.validationMode,
   }
 }
 
@@ -1136,6 +1265,468 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
     )
     signal.addEventListener('abort', onAbort, { once: true })
   })
+
+/** 校验与修改回答只用文本消息 */
+type PlainMessage = { role: 'user' | 'assistant'; content: string }
+
+/** 交给校验模型的提问文本：提问正文 + 附件（有解析文本时一并附上） */
+const toValidationQuestion = ({ content, files }: UserMessage) => {
+  const attachments = files
+    .map((file) => (file.parsedText ? `[${file.name}]\n${file.parsedText}` : `[${file.name}]`))
+    .join('\n\n')
+  return [content.trim(), attachments].filter((text) => text !== '').join('\n\n')
+}
+
+/** 把纯文本对话转成各服务商的请求消息：校验与修改都不回传思考 */
+const toDeepseekTranscript = (transcript: PlainMessage[]): MessageParam[] =>
+  transcript.map((message): MessageParam =>
+    message.role === 'assistant'
+      ? { role: 'assistant', content: [{ type: 'text', text: message.content }] }
+      : { role: 'user', content: message.content }
+  )
+
+const toZhipuTranscript = (transcript: PlainMessage[]): ZhipuMessage[] =>
+  transcript.map((message) => ({ role: message.role, content: message.content }))
+
+type ValidationTurnResult = {
+  /** 最终正文 */
+  text: string
+  /** 思考过程（多个思考块拼接），只用于展示，不进入校验请求 */
+  thinking: string
+}
+
+/**
+ * 执行校验 / 修改回答的一次完整请求：
+ * 思考、搜索工具与轮数上限跟作答模型保持一致；客户端工具由应用执行后继续请求。
+ * 返回该步骤的正文与思考过程；onText 用于把正文实时写回界面。
+ */
+const streamValidationTurn = async ({
+  model,
+  system,
+  transcript,
+  question,
+  thinking,
+  search,
+  signal,
+  onText,
+  onThinking,
+}: {
+  model: ChatModel
+  system: string
+  /** 纯文本对话；思考过程不放在这里 */
+  transcript: PlainMessage[]
+  /** 原始提问，作为客户端搜索的 ori_question */
+  question?: string
+  /** 与作答模型一致的深度思考开关 */
+  thinking: boolean
+  /** 与作答模型一致的智能搜索开关 */
+  search: boolean
+  signal: AbortSignal
+  /** 正文增量（已累计的正文），用于过程记录与回答的流式展示 */
+  onText?: (text: string) => void
+  /** 思考增量（已累计的思考），默认折叠展示 */
+  onThinking?: (thinking: string) => void
+}): Promise<ValidationTurnResult> => {
+  const config = getModelConfig()
+  const provider = providerOf(model)
+  const apiKey = getProviderApiKey(useSettings.getState(), provider) ?? ''
+  const toolApiKey = getProviderApiKey(useSettings.getState(), 'deepseek') ?? ''
+  // deepseek-flash 使用服务端联网工具；其余模型改为客户端工具调用
+  const useClientTools = model !== 'deepseek-flash'
+  const maxToolRounds = useClientTools ? config.searchMaxRounds : 0
+  const toolQuestion =
+    question ?? transcript.find((message) => message.role === 'user')?.content ?? ''
+  let streamedText = ''
+  let streamedThinking = ''
+  let reply: AssistantMessage = {
+    id: 'validation-turn',
+    role: 'assistant',
+    createdAt: Date.now(),
+    model,
+    thinking,
+    search,
+    prefix: true,
+    status: 'pending',
+    blocks: [],
+  }
+  for (let round = 0; ; round += 1) {
+    const allowTools = round < maxToolRounds
+    const offset = reply.blocks.length
+    const events =
+      provider === 'zhipu'
+        ? (() => {
+            const messages = toZhipuTranscript(transcript)
+            appendZhipuToolMessages(messages, reply.blocks)
+            return streamZhipuMessage(
+              apiKey,
+              createZhipuRequest({
+                model: isZhipuModel(model) ? model : ZHIPU_MODEL,
+                system,
+                messages,
+                temperature: config.temperature,
+                reasoningEffort: config.reasoningEffort,
+                maxTokens: config.maxTokens,
+                tools: allowTools ? getZhipuTools(search) : undefined,
+              }),
+              signal
+            )
+          })()
+        : (() => {
+            const messages = toDeepseekTranscript(transcript)
+            appendClientToolMessages(messages, reply.blocks, thinking)
+            return streamMessage(
+              apiKey,
+              {
+                model,
+                system,
+                max_token: config.maxTokens,
+                messages,
+                thinking: { type: thinking ? 'enabled' : 'disabled' },
+                safety_check: { level: config.safetyCheckLevel },
+                output_config: { effort: config.reasoningEffort },
+                tools:
+                  model === 'deepseek-flash'
+                    ? serverTools(search)
+                    : allowTools
+                      ? getClientTools(search)
+                      : [],
+              },
+              signal
+            )
+          })()
+    const blockIndexes = new Map<number, number>()
+    for await (const event of events) {
+      reply = applyEvent(reply, event, Date.now(), blockIndexes)
+      if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+        if (event.content_block.text) {
+          streamedText += event.content_block.text
+          onText?.(streamedText)
+        }
+      } else if (
+        event.type === 'content_block_start' &&
+        event.content_block.type === 'thinking' &&
+        event.content_block.thinking
+      ) {
+        streamedThinking += event.content_block.thinking
+        onThinking?.(streamedThinking)
+      } else if (event.type === 'content_block_delta') {
+        if (event.delta.type === 'text_delta') {
+          streamedText += event.delta.text
+          onText?.(streamedText)
+        } else if (event.delta.type === 'thinking_delta') {
+          streamedThinking += event.delta.thinking
+          onThinking?.(streamedThinking)
+        }
+      }
+    }
+    const pending = useClientTools ? getPendingToolUses(reply.blocks.slice(offset)) : []
+    if (pending.length === 0 || !allowTools) {
+      break
+    }
+    const results = await Promise.all(
+      pending.map((use) =>
+        executeClientTool(
+          use,
+          {
+            apiKey: toolApiKey,
+            searchCount: config.searchCount,
+            searchNeedContent: config.searchNeedContent,
+            question: toolQuestion,
+          },
+          signal
+        )
+      )
+    )
+    reply = { ...reply, blocks: [...reply.blocks, ...results] }
+  }
+  return {
+    // 只取最后一个思考 / 工具块之后的正文，避免工具调用前的说明文字混入校验
+    text: (buildReplyView(reply, false).answer?.text ?? getReplyText(reply)).trim(),
+    thinking: reply.blocks
+      .flatMap((block) => (block.type === 'thinking' ? [block.thinking] : []))
+      .join('\n\n')
+      .trim(),
+  }
+}
+
+/**
+ * 校验模式：第一个模型作答，其余模型依次校验。
+ * - 校验前只保留问答正文，思考过程不进入校验请求；
+ * - 校验通过直接结束；不通过时由作答模型按意见修改，再交给下一个校验模型；
+ * - 最后一个校验模型仍不通过时回到作答模型重新作答，最多执行「最大校验轮数」轮。
+ */
+const runValidation = async ({
+  mode,
+  reply,
+  question,
+  signal,
+  onUpdate,
+}: {
+  mode: ValidationMode
+  reply: AssistantMessage
+  question: UserMessage
+  signal: AbortSignal
+  onUpdate: (reply: AssistantMessage) => void
+}): Promise<AssistantMessage> => {
+  const config = getModelConfig()
+  const settings = useSettings.getState()
+  const answerer = reply.model ?? mode.models[0]
+  // 校验与修改沿用作答时的深度思考、智能搜索开关
+  const thinking = reply.thinking ?? settings.thinking
+  const search = reply.search ?? settings.search
+  // 没有 API Key 的校验模型跳过，避免整轮校验因缺少 Key 失败
+  const validators = mode.models
+    .slice(1)
+    .filter((model) => Boolean(getProviderApiKey(settings, providerOf(model))))
+  let answer = (buildReplyView(reply, false).answer?.text ?? getReplyText(reply)).trim()
+  if (!answer || validators.length === 0) {
+    return reply
+  }
+  const questionText = toValidationQuestion(question)
+  const system = buildValidationSystemPrompt(config.systemPrompt, mode.prompt)
+  const maxRounds = Math.min(
+    Math.max(mode.maxRounds, VALIDATION_MODE_LIMITS.maxRounds.min),
+    VALIDATION_MODE_LIMITS.maxRounds.max
+  )
+  const feedbacks: string[] = []
+  // 记录每一步的完整输出供界面展示；思考只在展示时折叠，不会进入后续校验请求
+  const turns: ValidationTurn[] = [
+    {
+      round: 1,
+      model: answerer,
+      kind: 'answer',
+      thinking: reply.blocks
+        .flatMap((block) => (block.type === 'thinking' ? [block.thinking] : []))
+        .join('\n\n')
+        .trim(),
+      text: answer,
+      createdAt: reply.createdAt,
+    },
+  ]
+  let revised = false
+  let frame = 0
+  let pendingText: string | null = null
+  let pendingThinking: string | null = null
+  /** 正在流式输出的过程步骤；为空表示没有进行中的步骤 */
+  let liveTurn: number | null = null
+  /** 修改回答时同时把正文写回主回答 */
+  let liveReplaceAnswer = false
+  let current: NonNullable<AssistantMessage['validation']> = {
+    round: 1,
+    maxRounds,
+    model: answerer,
+    passed: false,
+  }
+  /** 同步校验进度与过程记录到回复 */
+  const publish = () => {
+    reply = { ...reply, validation: current, validationTurns: [...turns] }
+    onUpdate(reply)
+  }
+  /** 修改后的正文实时写回回复；保留已有的思考与工具步骤，只替换正文块 */
+  const replaceAnswer = (text: string) => {
+    revised = true
+    reply = {
+      ...reply,
+      prefix: false,
+      status: 'streaming',
+      blocks: [...reply.blocks.filter((block) => block.type !== 'text'), { type: 'text', text }],
+    }
+    publish()
+  }
+  const flush = () => {
+    frame = 0
+    const text = pendingText
+    const thinking = pendingThinking
+    pendingText = null
+    pendingThinking = null
+    if (liveTurn !== null) {
+      const turn = turns[liveTurn]
+      if (turn) {
+        const next = { ...turn }
+        if (thinking !== null) {
+          next.thinking = thinking
+        }
+        if (text !== null) {
+          next.text = text
+        }
+        // 有正文增量即认为思考结束；只有思考增量时展开思考
+        if (text !== null) {
+          next.thinkingStreaming = false
+        } else if (thinking !== null) {
+          next.thinkingStreaming = true
+        }
+        turns[liveTurn] = next
+      }
+    }
+    if (text !== null && liveReplaceAnswer) {
+      replaceAnswer(text)
+    } else if (text !== null || thinking !== null) {
+      publish()
+    }
+  }
+  const schedule = () => {
+    if (document.visibilityState === 'hidden') {
+      flush()
+    } else {
+      frame ||= requestAnimationFrame(flush)
+    }
+  }
+  const scheduleText = (text: string) => {
+    pendingText = text
+    schedule()
+  }
+  const scheduleThinking = (thinking: string) => {
+    pendingThinking = thinking
+    schedule()
+  }
+  const mark = (update: NonNullable<AssistantMessage['validation']>) => {
+    current = update
+    publish()
+  }
+  /** 执行一个过程步骤：先加入空记录，正文与思考随流式增量实时更新 */
+  const runTurn = async (
+    turn: Omit<ValidationTurn, 'createdAt'>,
+    request: {
+      model: ChatModel
+      system: string
+      transcript: PlainMessage[]
+      /** 修改回答时同时更新主回答的正文 */
+      updateAnswer: boolean
+    }
+  ): Promise<{ result: ValidationTurnResult; index: number }> => {
+    const index = turns.push({ ...turn, streaming: true, createdAt: Date.now() }) - 1
+    liveTurn = index
+    liveReplaceAnswer = request.updateAnswer
+    publish()
+    try {
+      const result = await streamValidationTurn({
+        model: request.model,
+        system: request.system,
+        transcript: request.transcript,
+        question: questionText,
+        thinking,
+        search,
+        signal,
+        onText: scheduleText,
+        onThinking: scheduleThinking,
+      })
+      cancelAnimationFrame(frame)
+      frame = 0
+      // 把尚未绘制的最后一段增量写入过程记录与主回答
+      flush()
+      return { result, index }
+    } finally {
+      cancelAnimationFrame(frame)
+      frame = 0
+      flush()
+      // 步骤结束：收起思考并结束进行中标记
+      if (liveTurn !== null) {
+        const turn = turns[liveTurn]
+        if (turn) {
+          turns[liveTurn] = { ...turn, streaming: false, thinkingStreaming: false }
+        }
+      }
+      publish()
+      liveTurn = null
+      liveReplaceAnswer = false
+    }
+  }
+  /** 让作答模型按校验意见重写完整回答 */
+  const revise = async (round: number, feedback: string) => {
+    mark({ round, maxRounds, model: answerer, passed: false, revising: true })
+    const { result, index } = await runTurn(
+      { round, model: answerer, kind: 'answer', thinking: '', text: '' },
+      {
+        model: answerer,
+        system: config.systemPrompt,
+        transcript: [
+          { role: 'user', content: questionText },
+          ...(answer ? [{ role: 'assistant' as const, content: answer }] : []),
+          { role: 'user', content: buildRevisionInstruction(feedback) },
+        ],
+        updateAnswer: true,
+      }
+    )
+    const next = result.text || answer
+    const turn = turns[index]
+    if (turn) {
+      turns[index] = { ...turn, thinking: result.thinking, text: next }
+    }
+    replaceAnswer(next)
+    return next
+  }
+
+  try {
+    // 每一轮由作答模型给出一次回答；每次修改回答进入下一轮
+    let round = 1
+    let validatorIndex = 0
+    while (round <= maxRounds) {
+      const validator = validators[validatorIndex]
+      throwIfAborted(signal)
+      mark({ round, maxRounds, model: validator, passed: false })
+      const { result, index } = await runTurn(
+        { round, model: validator, kind: 'check', thinking: '', text: '' },
+        {
+          model: validator,
+          system,
+          transcript: [{ role: 'user', content: buildValidationRequest(questionText, answer) }],
+          updateAnswer: false,
+        }
+      )
+      const verdict = parseValidationVerdict(result.text)
+      const turn = turns[index]
+      if (turn) {
+        turns[index] = {
+          ...turn,
+          thinking: result.thinking,
+          text: result.text,
+          passed: verdict.passed,
+        }
+      }
+      publish()
+      if (verdict.passed) {
+        cancelAnimationFrame(frame)
+        return settleReply(
+          { ...reply, validation: { round, maxRounds, model: validator, passed: true } },
+          'done',
+          Date.now()
+        )
+      }
+      feedbacks.push(verdict.feedback)
+      // 已达到轮数上限：不再修改回答，输出当前回答
+      if (round >= maxRounds) {
+        break
+      }
+      // 不通过则修改回答进入下一轮；后面还有校验模型时交给下一个，最后一位则回到第一位
+      round += 1
+      answer = await revise(
+        round,
+        validatorIndex < validators.length - 1
+          ? verdict.feedback
+          : feedbacks.slice(-3).join('\n\n---\n\n')
+      )
+      validatorIndex = validatorIndex < validators.length - 1 ? validatorIndex + 1 : 0
+    }
+  } catch (error) {
+    cancelAnimationFrame(frame)
+    // 停止生成继续交给外层收尾；校验请求失败时保留最新回答，不再继续校验
+    if (signal.aborted) {
+      throw error
+    }
+  }
+  cancelAnimationFrame(frame)
+  if (revised) {
+    replaceAnswer(answer)
+  }
+  return settleReply(
+    {
+      ...reply,
+      validation: { round: maxRounds, maxRounds, model: current.model, passed: false },
+    },
+    'done',
+    Date.now()
+  )
+}
 
 /**
  * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量按动画帧刷新内存，完成、失败或停止后落盘。
@@ -1315,6 +1906,22 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             )
           )
           reply = { ...reply, blocks: [...reply.blocks, ...results] }
+          updateReply(sessionId, reply)
+          persist(sessionId)
+        }
+        // 作答完成后按校验模式依次校验；不通过时由作答模型修改后继续
+        if (reply.status === 'done' && request.validationMode && !controller.signal.aborted) {
+          flush()
+          reply = await runValidation({
+            mode: request.validationMode,
+            reply,
+            question: prepared.question,
+            signal: controller.signal,
+            onUpdate: (next) => {
+              reply = next
+              updateReply(sessionId, next)
+            },
+          })
           updateReply(sessionId, reply)
           persist(sessionId)
         }

@@ -11,11 +11,20 @@ export type MessageScrollControls = {
   atBottom: boolean
   /** 强制滚到底部并恢复跟随 */
   scrollToBottom: () => void
+  /** 暂停跟随底部（展开校验过程时保持当前阅读位置） */
+  holdScroll: () => void
+  /** 恢复跟随策略（不主动滚动） */
+  releaseScroll: () => void
+  /** 把指定回答的底部滚动到可视区域底部 */
+  scrollToReplyBottom: (replyId: string) => void
 }
 
 export const MessageScrollContext = createContext<MessageScrollControls>({
   atBottom: true,
   scrollToBottom: () => {},
+  holdScroll: () => {},
+  releaseScroll: () => {},
+  scrollToReplyBottom: () => {},
 })
 
 export const useMessageScroll = () => useContext(MessageScrollContext)

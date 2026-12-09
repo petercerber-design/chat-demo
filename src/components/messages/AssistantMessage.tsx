@@ -1,7 +1,7 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
 import { memo } from 'react'
-import { IconRefreshOutline16, IconWarningOutline16 } from '../base/icons.js'
+import { IconRefreshOutline16, IconValidationOutline16, IconWarningOutline16 } from '../base/icons.js'
 import { describeReply } from '../../services/chat/describe.js'
 import { canContinueReply } from '../../services/chat/reply.js'
 import { continueReply, regenerateReply } from '../../services/chat/store.js'
@@ -16,6 +16,7 @@ import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js
 import { ReadAloudButton } from './ReadAloudButton.js'
 import { CopyButton } from './CopyButton.js'
 import { ReplyArea } from './ReplyArea.js'
+import { ValidationRounds } from './ValidationRounds.js'
 import { useReplyView } from './useReplyView.js'
 import {
   BranchSwitcher,
@@ -56,6 +57,24 @@ export const AssistantMessage = memo(function AssistantMessage({
   const copyText = responseText || notice?.text
   const waiting = streaming && view.steps.length === 0 && !view.answer && !message.thinking
   const summaryEntry = `${message.id}-summary`
+  // 校验模式进度：校验中 / 正在修改回答 / 已通过 / 多轮后仍未达成一致
+  const validation = message.validation
+  const validationText = !validation
+    ? null
+    : validation.passed
+      ? t('messageValidated', { model: validation.model })
+      : streaming
+        ? validation.revising
+          ? t('messageValidatingRevising', {
+              round: validation.round,
+              maxRounds: validation.maxRounds,
+            })
+          : t('messageValidating', {
+              round: validation.round,
+              maxRounds: validation.maxRounds,
+              model: validation.model,
+            })
+        : t('messageValidationUnresolved', { maxRounds: validation.maxRounds })
   return (
     <div className={styles.message} data-reply-id={message.id}>
       {refused ? null : (
@@ -137,6 +156,19 @@ export const AssistantMessage = memo(function AssistantMessage({
             )}
           </span>
         </div>
+      ) : null}
+      {validationText ? (
+        <div className={styles.validation}>
+          <IconValidationOutline16 />
+          <span>{validationText}</span>
+        </div>
+      ) : null}
+      {message.validationTurns?.length ? (
+        <ValidationRounds
+          messageId={message.id}
+          turns={message.validationTurns}
+          streaming={streaming}
+        />
       ) : null}
       {streaming ? null : (
         <div className={styles.bottom}>
