@@ -69,6 +69,11 @@ const CodeInfoRow = ({
   )
 }
 
+/** 超过该长度的代码高亮是同步计算，会让渲染明显卡顿，改为按纯文本显示 */
+const MAX_HIGHLIGHT_LENGTH = 20_000
+/** 流式过程中较长的代码每个增量都会重新高亮整段，先按纯文本显示，生成结束后再高亮 */
+const STREAMING_HIGHLIGHT_LENGTH = 4_000
+
 /** 代码块：语言包按需加载，不支持或尚未加载的语言按纯文本显示 */
 export const CodeBlock = memo(function CodeBlock({
   code,
@@ -99,10 +104,15 @@ export const CodeBlock = memo(function CodeBlock({
       unmounted = true
     }
   }, [lang, loaded, rerender])
+  const highlightable =
+    code.length <= MAX_HIGHLIGHT_LENGTH && !(loading && code.length > STREAMING_HIGHLIGHT_LENGTH)
   const renderedHtml = useMemo(() => {
+    if (!highlightable) {
+      return null
+    }
     const name = lang !== null && loaded ? lang : 'plaintext'
     return Prism.highlight(code, Prism.languages[name], name)
-  }, [code, lang, loaded])
+  }, [code, lang, loaded, highlightable])
   return (
     <div className="md-code-block">
       <div className="md-code-block-banner">
@@ -115,6 +125,9 @@ export const CodeBlock = memo(function CodeBlock({
       </div>
       {isMermaid && showDiagram ? (
         <MermaidDiagram code={code} loading={loading} />
+      ) : renderedHtml === null ? (
+        // 不做高亮时直接渲染文本：只有一个文本节点，省掉整段高亮的计算与节点
+        <pre>{code}</pre>
       ) : (
         <pre dangerouslySetInnerHTML={{ __html: renderedHtml }}></pre>
       )}

@@ -269,6 +269,17 @@
   margin-bottom: 0 !important;
 }
 
+/*
+ * 长文档按块惰性渲染：content-visibility 让浏览器跳过可视区域之外块的布局与绘制，
+ * 对应浏览器原生实现的虚拟滚动，避免整篇内容随流式增量反复排版。
+ * 已渲染过的块记住实际高度，未渲染过的块先按估算高度占位。
+ */
+.ds-markdown-lazy > * {
+  content-visibility: auto;
+  contain-intrinsic-size: 160px;
+  contain-intrinsic-size: auto 160px;
+}
+
 .ds-markdown-html {
   font-family: var(--ds-font-family-code);
 }

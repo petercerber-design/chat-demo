@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { startTransition, useEffect, useRef, useState } from 'react'
 
 /** 两次更新的最长间隔 */
 const MAX_WAIT = 2000
@@ -29,7 +29,8 @@ export const useThrottleMarkdownRender = (content: string, enable: boolean) => {
     }
     const update = () => {
       startRef.current = performance.now()
-      setOutput(content)
+      // 低优先级更新：内容很长时不阻塞输入、滚动等紧急更新
+      startTransition(() => setOutput(content))
     }
     const delay = updatableAtRef.current - performance.now()
     if (delay <= 0) {
