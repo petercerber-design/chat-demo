@@ -160,6 +160,11 @@ export type ValidationTurn = {
   streaming?: boolean
   /** 正在输出思考、还没有正文：流式期间展开思考，开始正文或步骤结束后收起 */
   thinkingStreaming?: boolean
+  /**
+   * 该步骤的累计用量（含工具往返的多次请求）。
+   * 首轮作答的用量已计入回答本身，这里留空，避免重复统计。
+   */
+  usage?: MessageUsage
   createdAt: number
 }
 
@@ -196,8 +201,16 @@ export type AssistantMessage = MessageBranch & {
   blocks: ReplyBlock[]
   stopReason?: StopReason
   stopDetails?: StopDetails
-  /** 最近一次请求的用量，续写后更新 */
+  /**
+   * 最近一次请求的用量（服务端返回）：输入 + 输出即当前上下文长度，
+   * 上下文占比与历史导出的 accumulated_token_usage 都用这一份。
+   */
   usage?: MessageUsage
+  /**
+   * 同一条回答所有请求的累计用量：首轮、每次工具往返、自动续写与手动「继续生成」之和，
+   * 用于 token 统计与费用估算；归档导入的历史没有该字段，统计时回落到 usage。
+   */
+  usageTotal?: MessageUsage
   error?: {
     /** upload：发送前补传附件失败，请求没有发出 */
     kind: ApiErrorKind | 'upload'

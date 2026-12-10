@@ -111,6 +111,19 @@
   line-height: 18px;
 }
 
+/* 该步骤的 token 用量与估算费用：靠右显示 */
+.usage {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--dsw-alias-label-caption);
+}
+
+/* 校验进行中：结论还没产出，用中性灰而不是默认的失败红 */
+.checking {
+  color: var(--dsw-alias-label-secondary);
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+
 .passed {
   color: #12a36e;
   background-color: rgba(18, 163, 110, 0.12);

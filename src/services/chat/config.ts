@@ -22,6 +22,10 @@ export type ModelConfig = {
   maxTokens: number
   /** 智谱 GLM 模型的采样温度（0–1，默认 0.2）；DeepSeek 请求不使用 */
   temperature: number
+  /** 输出被截断时自动续写（相当于自动点击「继续生成」），默认开启 */
+  autoContinue: boolean
+  /** 单条回答最多自动续写的次数 */
+  autoContinueLimit: number
   /** 智谱异步文件解析使用的服务：prime 高精度、expert 面向 PDF、lite 免费（默认） */
   zhipuParseTool: ZhipuParseTool
   /** 推理程度：DeepSeek 的 output_config.effort 与智谱的 reasoning_effort 共用 */
@@ -47,6 +51,8 @@ const KEYS = {
   model: 'chat-demo:model',
   maxTokens: 'chat-demo:max-tokens',
   temperature: 'chat-demo:temperature',
+  autoContinue: 'chat-demo:auto-continue',
+  autoContinueLimit: 'chat-demo:auto-continue-limit',
   zhipuParseTool: 'chat-demo:zhipu-parse-tool',
   reasoningEffort: 'chat-demo:reasoning-effort',
   searchCount: 'chat-demo:search-count',
@@ -73,6 +79,7 @@ const LEGACY_KEYS = [
 export const MODEL_CONFIG_LIMITS = {
   maxTokens: { min: 1, max: 1_000_000 },
   temperature: { min: 0, max: 1 },
+  autoContinueLimit: { min: 1, max: 20 },
   searchCount: SEARCH_COUNT_LIMITS,
   searchMaxRounds: { min: 1, max: 100 },
   sessionCacheLimit: { min: 1, max: 50 },
@@ -120,6 +127,8 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   model: 'deepseek-v4-pro',
   maxTokens: 65536,
   temperature: 0.2,
+  autoContinue: true,
+  autoContinueLimit: 5,
   zhipuParseTool: 'lite',
   reasoningEffort: 'max',
   searchCount: 10,
@@ -208,6 +217,9 @@ const initialSearchCount = (): number => {
 /** 需要正文默认关闭：只有明确保存过 true 才开启 */
 const initialSearchNeedContent = (): boolean => read(KEYS.searchNeedContent) === 'true'
 
+/** 自动续写默认开启：只有明确保存过 false 才关闭 */
+const initialAutoContinue = (): boolean => read(KEYS.autoContinue) !== 'false'
+
 const initialSafetyCheckLevel = (): SafetyCheckLevel =>
   read(KEYS.safetyCheckLevel) === 'high' ? 'high' : 'low'
 
@@ -242,6 +254,12 @@ export const useModelConfig = create<ModelConfig>(() => {
     ),
     systemPrompt: initialSystemPrompt(),
     temperature: initialTemperature(),
+    autoContinue: initialAutoContinue(),
+    autoContinueLimit: initialNumber(
+      KEYS.autoContinueLimit,
+      DEFAULT_MODEL_CONFIG.autoContinueLimit,
+      MODEL_CONFIG_LIMITS.autoContinueLimit
+    ),
     zhipuParseTool: initialZhipuParseTool(),
     reasoningEffort: initialReasoningEffort(),
     searchCount: initialSearchCount(),
@@ -309,6 +327,18 @@ export const setTemperature = (temperature: number) => {
 export const setReasoningEffort = (reasoningEffort: ReasoningEffort) => {
   write(KEYS.reasoningEffort, reasoningEffort)
   useModelConfig.setState({ reasoningEffort })
+}
+
+/** 自动续写开关：关闭后输出被截断也不自动继续，仍可手动点击「继续生成」 */
+export const setAutoContinue = (autoContinue: boolean) => {
+  write(KEYS.autoContinue, String(autoContinue))
+  useModelConfig.setState({ autoContinue })
+}
+
+export const setAutoContinueLimit = (autoContinueLimit: number) => {
+  const value = clamp(autoContinueLimit, MODEL_CONFIG_LIMITS.autoContinueLimit)
+  write(KEYS.autoContinueLimit, String(value))
+  useModelConfig.setState({ autoContinueLimit: value })
 }
 
 export const setZhipuParseTool = (zhipuParseTool: ZhipuParseTool) => {

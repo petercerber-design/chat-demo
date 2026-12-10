@@ -4,6 +4,12 @@ import { createPortal } from 'react-dom'
 import { useTranslate } from '../../i18n/index.js'
 import type { ValidationTurn } from '../../services/chat/types.js'
 import {
+  estimateUsageCost,
+  formatCost,
+  formatTokens,
+  getUsageTotals,
+} from '../../services/chat/tokens.js'
+import {
   IconChevronDownOutline14,
   IconChevronRightOutline14,
   IconCloseOutline16,
@@ -13,6 +19,13 @@ import { Markdown } from '../markdown/Markdown.js'
 import { useMessageScroll } from './scrollContext.js'
 import styles from './ValidationRounds.module.css'
 import './thinking.markdown.css'
+
+/** 校验结论的标签（对应 validationTurnXxx）与样式，进行中不判定为不通过 */
+const VERDICT_LABELS = {
+  checking: 'Checking',
+  passed: 'Passed',
+  failed: 'Failed',
+} as const
 
 /**
  * 校验过程：按执行顺序展示每一轮作答 / 校验的模型与正文，
@@ -131,6 +144,17 @@ const ValidationTurnItem = ({
     }
   }, [turn.streaming])
   const answer = turn.kind === 'answer'
+  // 判定：生成中显示灰色的「校验中」，结束后才显示通过 / 未通过；
+  // 被中断的步骤没有结论，不显示判定，避免误标成未通过。
+  const verdict: keyof typeof VERDICT_LABELS | null = turn.streaming
+    ? 'checking'
+    : turn.passed === true
+      ? 'passed'
+      : turn.passed === false
+        ? 'failed'
+        : null
+  // 该步骤的用量：校验与修改回答都按实际请求计费，首轮作答的用量计入回答本身
+  const usageCost = turn.usage ? estimateUsageCost(turn.model, turn.usage) : null
   return (
     <div className={styles.turn}>
       <div className={styles.turnHead}>
@@ -141,11 +165,19 @@ const ValidationTurnItem = ({
         <span className={styles.model} title={turn.model}>
           {turn.model}
         </span>
-        {answer ? null : (
-          <span className={clsx(styles.verdict, turn.passed ? styles.passed : styles.failed)}>
-            {t(turn.passed ? 'validationTurnPassed' : 'validationTurnFailed')}
+        {answer ? null : verdict ? (
+          <span className={clsx(styles.verdict, styles[verdict])}>
+            {t(`validationTurn${VERDICT_LABELS[verdict]}`)}
           </span>
-        )}
+        ) : null}
+        {turn.usage && usageCost ? (
+          <span className={styles.usage}>
+            {t('validationTurnUsage', {
+              tokens: formatTokens(getUsageTotals(turn.usage).total),
+              cost: formatCost(usageCost.total),
+            })}
+          </span>
+        ) : null}
       </div>
       {turn.thinking ? (
         <div className={styles.thinking}>

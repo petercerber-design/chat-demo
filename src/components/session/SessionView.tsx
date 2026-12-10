@@ -9,6 +9,7 @@ import { ProviderIcon } from '../base/ProviderIcon.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
 import { MessageList } from '../messages/MessageList.js'
 import { MobileHeader } from './MobileHeader.js'
+import { SessionUsage } from './SessionUsage.js'
 import styles from './SessionView.module.css'
 
 /** 会话页：标题栏（移动端为顶栏）+ 消息列表，输入框吸底 */
@@ -68,6 +69,8 @@ export const SessionView = ({
               <span className={styles.modelName}>{model}</span>
             </div>
           )}
+          {/* 会话累计 token 用量与费用：悬停查看输入 / 输出与上下文占用 */}
+          <SessionUsage session={session} />
         </div>
       )}
       <MessageList

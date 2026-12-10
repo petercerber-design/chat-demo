@@ -24,6 +24,8 @@ import {
   MODEL_CONFIG_LIMITS,
   removeValidationMode,
   resetModelConfig,
+  setAutoContinue,
+  setAutoContinueLimit,
   setFileRetryBaseDelay,
   setFileRetryLimit,
   setMaxTokens,
@@ -153,6 +155,8 @@ const SettingsContent = ({
             <>
               <SettingGroup title={t('settingsModelGroupCommon')} />
               <MaxTokensSetting />
+              <AutoContinueSetting />
+              <AutoContinueLimitSetting />
               <ReasoningEffortSetting />
               <SystemPromptSetting />
               <SessionCacheLimitSetting />
@@ -461,6 +465,45 @@ const MaxTokensSetting = () => {
       value={maxTokens}
       {...MODEL_CONFIG_LIMITS.maxTokens}
       onChange={setMaxTokens}
+    />
+  )
+}
+
+/** 输出被截断时自动续写：默认开启，相当于自动点击「继续生成」 */
+const AutoContinueSetting = () => {
+  const t = useTranslate()
+  const autoContinue = useModelConfig((state) => state.autoContinue)
+  return (
+    <SettingCell
+      label={t('settingsModelAutoContinue')}
+      description={t('settingsModelAutoContinueDescription')}
+      status={null}
+      action={
+        <Select<'on' | 'off'>
+          ariaLabel={t('settingsModelAutoContinue')}
+          value={autoContinue ? 'on' : 'off'}
+          options={[
+            { value: 'on', label: t('settingsModelAutoContinueOn') },
+            { value: 'off', label: t('settingsModelAutoContinueOff') },
+          ]}
+          onChange={(value) => setAutoContinue(value === 'on')}
+        />
+      }
+    />
+  )
+}
+
+/** 单条回答最多自动续写的次数 */
+const AutoContinueLimitSetting = () => {
+  const t = useTranslate()
+  const autoContinueLimit = useModelConfig((state) => state.autoContinueLimit)
+  return (
+    <NumberSetting
+      label={t('settingsModelAutoContinueLimit')}
+      description={t('settingsModelAutoContinueLimitDescription')}
+      value={autoContinueLimit}
+      {...MODEL_CONFIG_LIMITS.autoContinueLimit}
+      onChange={setAutoContinueLimit}
     />
   )
 }

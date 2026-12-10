@@ -1,0 +1,35 @@
+.usage {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  margin-left: 4px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+}
+
+.cost {
+  color: var(--dsw-alias-label-caption);
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* 窄屏桌面头部空间有限，只保留标题与模型；每个回答下方仍显示用量 */
+@media not all and (min-width: 860px) {
+  .usage {
+    display: none;
+  }
+}

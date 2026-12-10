@@ -67,6 +67,12 @@ export const createConfig = ({
     extensions: ['.tsx', '.ts', '.js'],
     // 将 .js 导入路径解析到同名 .ts、.tsx 或 .js 文件
     extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
+    /**
+     * 开发模式下依赖会按 `development` 条件解析到库的开发构建，micromark 系列库的
+     * 开发构建带 devlop 断言，遇到连续 3 个及以上反斜杠这类正常正文会误报并中断渲染；
+     * 生产构建里这些断言本就是空实现，所以开发构建也换成空实现，保持两者行为一致。
+     */
+    alias: dev ? { devlop$: path.resolve(root, 'src/utils/devlop.ts') } : undefined,
   },
   module: {
     // CSS Modules 使用默认导出：`import styles from './x.module.css'`

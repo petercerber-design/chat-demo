@@ -8,6 +8,7 @@ import {
   type ChatModel,
   type CreateMessageRequest,
   type MessageParam,
+  type MessageUsage,
 } from '../api/types.js'
 import { streamZhipuMessage, type ZhipuMessage } from '../api/zhipu.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
@@ -35,6 +36,7 @@ import {
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
 import { showCompletionNotice } from './notifications.js'
+import { addUsage, isOutputTruncated } from './tokens.js'
 import {
   applyEvent,
   appendClientToolMessages,
@@ -1309,6 +1311,8 @@ type ValidationTurnResult = {
   text: string
   /** 思考过程（多个思考块拼接），只用于展示，不进入校验请求 */
   thinking: string
+  /** 该步骤的累计用量：工具往返每轮都是一次请求，按轮累加 */
+  usage?: MessageUsage
 }
 
 /**
@@ -1354,6 +1358,15 @@ const streamValidationTurn = async ({
     question ?? transcript.find((message) => message.role === 'user')?.content ?? ''
   let streamedText = ''
   let streamedThinking = ''
+  /** 本步骤的累计用量与已经并入的请求用量，按对象引用判断避免重复累加 */
+  let turnUsage: MessageUsage | undefined
+  let countedUsage: MessageUsage | undefined
+  const countUsage = () => {
+    if (reply.usage && reply.usage !== countedUsage) {
+      turnUsage = addUsage(turnUsage, reply.usage)
+      countedUsage = reply.usage
+    }
+  }
   let reply: AssistantMessage = {
     id: 'validation-turn',
     role: 'assistant',
@@ -1435,6 +1448,8 @@ const streamValidationTurn = async ({
         }
       }
     }
+    // 每轮请求结束的用量计入本步骤；工具往返会带来新的 usage 对象
+    countUsage()
     const pending = useClientTools ? getPendingToolUses(reply.blocks.slice(offset)) : []
     if (pending.length === 0 || !allowTools) {
       break
@@ -1462,6 +1477,7 @@ const streamValidationTurn = async ({
       .flatMap((block) => (block.type === 'thinking' ? [block.thinking] : []))
       .join('\n\n')
       .trim(),
+    usage: turnUsage,
   }
 }
 
@@ -1634,6 +1650,13 @@ const runValidation = async ({
       frame = 0
       // 把尚未绘制的最后一段增量写入过程记录与主回答
       flush()
+      // 记录本步骤的用量：首轮作答（index 0）已计入回答本身，不重复记录
+      if (result.usage && index > 0) {
+        const turn = turns[index]
+        if (turn) {
+          turns[index] = { ...turn, usage: result.usage }
+        }
+      }
       return { result, index }
     } finally {
       cancelAnimationFrame(frame)
@@ -1758,6 +1781,7 @@ const runValidation = async ({
  * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量按动画帧刷新内存，完成、失败或停止后落盘。
  * 补传失败时回复记为 upload 错误，可重试。
  * 服务端判定 file_id 失效时重新补传后重发，退避重试且次数有上限，超过则按原始报错收尾。
+ * 回答因输出上限被截断时自动续写（相当于自动点击「继续生成」），整条回答的用量合并到 usageTotal。
  */
 const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
   const controller = new AbortController()
@@ -1767,6 +1791,19 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
   let reply = initial
   let frame = 0
+  /**
+   * 整条回答的累计用量：usage 只保留最近一次请求（它的输入即当前上下文长度，导出也用这份），
+   * 工具往返、自动续写与手动「继续生成」产生的每一次请求都在这里累加。
+   */
+  let totalUsage: MessageUsage | undefined = initial.usageTotal ?? initial.usage
+  /** 已经并入 totalUsage 的那次请求用量，按对象引用判断，避免重复累加 */
+  let countedUsage: MessageUsage | undefined = initial.usage
+  const countUsage = () => {
+    if (reply.usage && reply.usage !== countedUsage) {
+      totalUsage = addUsage(totalUsage, reply.usage)
+      countedUsage = reply.usage
+    }
+  }
   const flush = () => {
     cancelAnimationFrame(frame)
     frame = 0
@@ -1775,7 +1812,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
   streamFlushes.set(sessionId, flush)
 
   try {
-    for (let attempt = 0; ; attempt += 1) {
+    /** 文件失效的重发次数，与自动续写次数分开计数 */
+    let fileRetries = 0
+    /** 已经自动续写的次数 */
+    let continuations = 0
+    for (;;) {
       // 会话可能在使用另一家服务商；附件补齐、API Key 与请求格式都按会话自己的模型选择
       const provider = providerOf(initial.model ?? getTargetModel(sessionId))
       const apiKey = getProviderApiKey(useSettings.getState(), provider) ?? ''
@@ -1812,12 +1853,16 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           searchCount,
           searchNeedContent,
           searchMaxRounds,
+          autoContinue,
+          autoContinueLimit,
         } = getModelConfig()
         const curModel = initial.model ?? model
         // deepseek-flash 仍用服务端联网工具；其他模型改成客户端工具调用：
         // 抓取工具始终声明，搜索工具按智能搜索开关声明，执行体是 DeepSeek Search / Fetch API。
         const useClientTools = curModel !== 'deepseek-flash'
         const maxToolRounds = useClientTools ? searchMaxRounds : 0
+        /** 本次请求开始前的正文长度：自动续写没有产生新内容时不再重复请求 */
+        const textLength = getReplyText(reply).length
         // 续写时 reply.blocks 已包含原回答；工具往返只拼本轮新产生的块，避免重复发送。
         const replyBlocksOffset = reply.blocks.length
         for (let round = 0; ; round += 1) {
@@ -1906,6 +1951,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               frame ||= requestAnimationFrame(flush)
             }
           }
+          // 每次请求（首轮与每次工具往返）结束都把它自己的 usage 并入整条回答的累计值
+          countUsage()
 
           const pending = useClientTools
             ? getPendingToolUses(reply.blocks.slice(replyBlocksOffset))
@@ -1934,6 +1981,29 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           reply = { ...reply, blocks: [...reply.blocks, ...results] }
           updateReply(sessionId, reply)
           persist(sessionId)
+        }
+        // 本次请求结束：先把用量并入整条回答的累计值，再判断是否需要自动续写。
+        countUsage()
+        // 自动续写：输出被截断时把已生成的内容作为 assistant 前缀再请求一次，
+        // 相当于自动点击「继续生成」；含工具往返、安全拒绝或模板提示的回答不能作为前缀。
+        if (
+          autoContinue &&
+          continuations < autoContinueLimit &&
+          !controller.signal.aborted &&
+          reply.status === 'done' &&
+          // 没有产生新正文时不再请求，避免空转到次数上限
+          getReplyText(reply).length > textLength &&
+          canContinueReply({ ...reply, status: 'stopped' }) &&
+          isOutputTruncated(curModel, reply.stopReason, reply.usage)
+        ) {
+          continuations += 1
+          // 保留已生成的内容与用量，只清掉本次请求的结束状态
+          reply = { ...reply, status: 'pending', stopReason: undefined, stopDetails: undefined }
+          // 本轮回答成为下一次请求末尾的 assistant 前缀
+          request.prefix = reply
+          flush()
+          persist(sessionId)
+          continue
         }
         // 作答完成后按校验模式依次校验；不通过时由作答模型修改后继续
         if (reply.status === 'done' && request.validationMode && !controller.signal.aborted) {
@@ -1971,11 +2041,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         // 只有 DeepSeek 的 file_id 失效可以这样自愈；智谱的解析结果按文本保存，无需重发。
         if (
           provider === 'deepseek' &&
-          attempt < getModelConfig().fileRetryLimit &&
+          fileRetries < getModelConfig().fileRetryLimit &&
           !receivedContent &&
           reuploadInvalidatedFiles(sessionId, request, error)
         ) {
-          await waitForRetry(attempt, controller.signal)
+          await waitForRetry(fileRetries, controller.signal)
+          fileRetries += 1
           if (controller.signal.aborted) {
             reply = settleReply(reply, 'stopped', Date.now())
             break
@@ -2005,6 +2076,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
     cancelAnimationFrame(frame)
+    // 收尾时补齐最后一次请求的用量：请求失败或中途停止也照常计费
+    countUsage()
+    if (totalUsage) {
+      reply = { ...reply, usageTotal: totalUsage }
+    }
     updateReply(sessionId, reply)
     set((state) => ({
       streaming: Object.fromEntries(
