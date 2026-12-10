@@ -1269,13 +1269,29 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
 /** 校验与修改回答只用文本消息 */
 type PlainMessage = { role: 'user' | 'assistant'; content: string }
 
-/** 交给校验模型的提问文本：提问正文 + 附件（有解析文本时一并附上） */
+/**
+ * 交给校验模型的提问文本：提问正文 + 附件（有解析文本时一并附上）。
+ * 历史轮次也只保留这个文本和最终回答，思考与工具块不进入校验 / 修改请求。
+ */
 const toValidationQuestion = ({ content, files }: UserMessage) => {
   const attachments = files
     .map((file) => (file.parsedText ? `[${file.name}]\n${file.parsedText}` : `[${file.name}]`))
     .join('\n\n')
   return [content.trim(), attachments].filter((text) => text !== '').join('\n\n')
 }
+
+/** 历史对话转成纯文本消息，供校验与再次回答使用；没有回答的轮次跳过 */
+const toValidationHistory = (history: Message[]): PlainMessage[] =>
+  getContextRounds(history).flatMap(([user, reply]) => {
+    const question = toValidationQuestion(user)
+    const answer = (buildReplyView(reply, false).answer?.text ?? getReplyText(reply)).trim()
+    return question && answer
+      ? ([
+          { role: 'user', content: question },
+          { role: 'assistant', content: answer },
+        ] as PlainMessage[])
+      : []
+  })
 
 /** 把纯文本对话转成各服务商的请求消息：校验与修改都不回传思考 */
 const toDeepseekTranscript = (transcript: PlainMessage[]): MessageParam[] =>
@@ -1458,12 +1474,15 @@ const streamValidationTurn = async ({
 const runValidation = async ({
   mode,
   reply,
+  history,
   question,
   signal,
   onUpdate,
 }: {
   mode: ValidationMode
   reply: AssistantMessage
+  /** 已经进入上下文的对话历史；校验与修改回答都要带上 */
+  history: Message[]
   question: UserMessage
   signal: AbortSignal
   onUpdate: (reply: AssistantMessage) => void
@@ -1483,6 +1502,7 @@ const runValidation = async ({
     return reply
   }
   const questionText = toValidationQuestion(question)
+  const historyMessages = toValidationHistory(history)
   const system = buildValidationSystemPrompt(config.systemPrompt, mode.prompt)
   const maxRounds = Math.min(
     Math.max(mode.maxRounds, VALIDATION_MODE_LIMITS.maxRounds.min),
@@ -1640,6 +1660,7 @@ const runValidation = async ({
         model: answerer,
         system: config.systemPrompt,
         transcript: [
+          ...historyMessages,
           { role: 'user', content: questionText },
           ...(answer ? [{ role: 'assistant' as const, content: answer }] : []),
           { role: 'user', content: buildRevisionInstruction(feedback) },
@@ -1669,7 +1690,12 @@ const runValidation = async ({
         {
           model: validator,
           system,
-          transcript: [{ role: 'user', content: buildValidationRequest(questionText, answer) }],
+          transcript: [
+            ...historyMessages,
+            { role: 'user', content: questionText },
+            { role: 'assistant', content: answer },
+            { role: 'user', content: buildValidationRequest() },
+          ],
           updateAnswer: false,
         }
       )
@@ -1915,6 +1941,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           reply = await runValidation({
             mode: request.validationMode,
             reply,
+            history: prepared.history,
             question: prepared.question,
             signal: controller.signal,
             onUpdate: (next) => {

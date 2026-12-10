@@ -123,7 +123,7 @@ export const appendZhipuToolMessages = (messages: ZhipuMessage[], blocks: ReplyB
 
 /**
  * 组装智谱 OpenAI 兼容请求：
- * GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 强制开启思考（thinking.type 只能传 enabled），
+ * 智谱 GLM 模型强制开启思考（thinking.type 只能传 enabled），
  * 推理程度由 reasoning_effort 控制；
  * 智能搜索改为客户端工具调用（DeepSeek Search / Fetch API），工具定义由调用方传入。
  */

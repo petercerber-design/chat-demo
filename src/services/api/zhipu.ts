@@ -60,7 +60,7 @@ export type ZhipuChatRequest = {
   messages: ZhipuMessage[]
   /** 与 OpenAI 一致，固定开启流式 */
   stream: true
-  /** GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 不支持关闭思考 */
+  /** 智谱 GLM 模型不支持关闭思考 */
   thinking: { type: 'enabled' }
   reasoning_effort: ReasoningEffort
   temperature: number

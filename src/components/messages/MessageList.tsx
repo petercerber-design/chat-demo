@@ -232,15 +232,32 @@ export const MessageList = ({
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_THRESHOLD
       // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
       if (nearBottom) {
-        stickyRef.current = !holdRef.current
+        // 用户主动滚到底部后恢复跟随，暂停只用于展开校验过程时避免跳动
+        holdRef.current = false
+        stickyRef.current = true
       } else if (el.scrollTop < scrollTopRef.current) {
         stickyRef.current = false
       }
       scrollTopRef.current = el.scrollTop
       setAtBottom(nearBottom)
     }
+    const onWheel = (event: WheelEvent) => {
+      // 已在底部仍向下滚动时没有 scroll 事件，这里主动恢复跟随
+      if (event.deltaY <= 0 || !holdRef.current) {
+        return
+      }
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_THRESHOLD) {
+        holdRef.current = false
+        stickyRef.current = true
+        setAtBottom(true)
+      }
+    }
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
+    el.addEventListener('wheel', onWheel, { passive: true })
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('wheel', onWheel)
+    }
   }, [isMobile, scrollToBottom])
 
   // 快速导航：点击标记把对应的用户消息滚到顶部附近。

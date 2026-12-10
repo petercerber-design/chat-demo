@@ -1,7 +1,13 @@
 import clsx from 'clsx'
 import { memo, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { IconEditOutline16, IconEllipsisOutline16, IconTrashOutline16 } from '../base/icons.js'
+import {
+  IconEditOutline16,
+  IconEllipsisOutline16,
+  IconTrashOutline16,
+  IconValidationOutline16,
+} from '../base/icons.js'
+import { useModelConfig } from '../../services/chat/config.js'
 import { getProviderName } from '../../services/chat/models.js'
 import { renameSession, selectSession } from '../../services/chat/store.js'
 import type { SessionSummary } from '../../services/chat/types.js'
@@ -22,6 +28,10 @@ export const SessionItem = memo(function SessionItem({
 }) {
   const t = useTranslate()
   const [editing, setEditing] = useState(false)
+  const validationModes = useModelConfig((state) => state.validationModes)
+  const validationMode = session.validationModeId
+    ? validationModes.find((mode) => mode.id === session.validationModeId)
+    : undefined
   const displayTitle = session.title || t('untitledChat')
 
   if (editing) {
@@ -58,8 +68,19 @@ export const SessionItem = memo(function SessionItem({
       }}
     >
       <div className={styles.titleRow}>
-        <span className={styles.provider} title={getProviderName(session.provider)}>
-          <ProviderIcon provider={session.provider} size={14} />
+        <span
+          className={styles.provider}
+          title={
+            validationMode
+              ? `${t('validationMode')}: ${validationMode.name || t('validationMode')}`
+              : getProviderName(session.provider)
+          }
+        >
+          {validationMode ? (
+            <IconValidationOutline16 />
+          ) : (
+            <ProviderIcon provider={session.provider} size={14} />
+          )}
         </span>
         <span className={styles.title}>{displayTitle}</span>
       </div>

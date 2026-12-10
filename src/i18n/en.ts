@@ -111,7 +111,7 @@ export const en = {
   settingsModelMaxTokensDescription: 'Maximum number of tokens generated per request (1–1000000).',
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
-    'Sampling temperature for Zhipu GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX (0–1, default 0.2). Lower is more stable, higher is more varied. Zhipu models only.',
+    'Sampling temperature for Zhipu GLM-5.4 / GLM-5.3 / GLM-5.3-Flash (0–1, default 0.2). Lower is more stable, higher is more varied. Zhipu models only.',
   settingsModelZhipuParseTool: 'File parser',
   settingsModelZhipuParseToolDescription:
     'Zhipu asynchronous file parser used for attachments. Prime bills per page (¥0.12/page) and handles complex layouts and mixed text and images; Expert bills per page (¥0.012/page) and supports PDF only; Lite is currently free, parses quickly, and returns plain text only. Defaults to Lite.',

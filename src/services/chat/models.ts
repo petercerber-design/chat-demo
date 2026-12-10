@@ -1,5 +1,5 @@
 import type { ChatModel } from '../api/types.js'
-import { ZHIPU_MODEL } from '../api/types.js'
+import { isZhipuModel, ZHIPU_MODEL } from '../api/types.js'
 
 /** 模型服务商：DeepSeek 与智谱（OpenAI 兼容接口）。 */
 export type ModelProvider = 'deepseek' | 'zhipu'
@@ -16,7 +16,7 @@ export type ModelOption = {
 
 /**
  * 可选模型及所属服务商，顺序即模型切换菜单的顺序。
- * 智谱接入 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX；保留 5.3 系列，已有会话继续可用。
+ * 智谱接入 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash；GLM-5.3-FlashX 已下线，旧会话仍按原模型继续请求。
  */
 export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-flash' },
@@ -24,7 +24,6 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'zhipu', providerName: '智谱', model: ZHIPU_MODEL },
   { provider: 'zhipu', providerName: '智谱', model: 'glm-5.3' },
   { provider: 'zhipu', providerName: '智谱', model: 'glm-5.3-flash' },
-  { provider: 'zhipu', providerName: '智谱', model: 'glm-5.3-flashx' },
 ]
 
 const CHAT_MODELS: readonly string[] = MODEL_OPTIONS.map((option) => option.model)
@@ -37,9 +36,13 @@ export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = {
 export const isChatModel = (value: unknown): value is ChatModel =>
   typeof value === 'string' && CHAT_MODELS.includes(value)
 
-/** 模型所属服务商；按模型查找，便于以后接入其他服务商。 */
+/**
+ * 模型所属服务商；按模型查找，便于以后接入其他服务商。
+ * 已从菜单下线但仍保留在类型里的智谱模型（如 GLM-5.3-FlashX）按智谱处理。
+ */
 export const providerOf = (model: ChatModel): ModelProvider =>
-  MODEL_OPTIONS.find((option) => option.model === model)?.provider ?? DEFAULT_MODEL_PROVIDER
+  MODEL_OPTIONS.find((option) => option.model === model)?.provider ??
+  (isZhipuModel(model) ? 'zhipu' : DEFAULT_MODEL_PROVIDER)
 
 /** 旧会话缺省按 DeepSeek V4 Pro 处理。 */
 export const getSessionModel = (session: { model?: ChatModel }): ChatModel =>

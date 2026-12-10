@@ -5,8 +5,9 @@
  */
 
 /**
- * 智谱已接入的模型；GLM-5.4、GLM-5.3、GLM-5.3-Flash 与 GLM-5.3-FlashX 均强制开启深度思考，
+ * 智谱模型；GLM-5.4、GLM-5.3 与 GLM-5.3-Flash 均强制开启深度思考，
  * 本应用只给它们发送文本（附件先经文件解析接口转成文本）。
+ * GLM-5.3-FlashX 已从模型菜单下线，保留在类型中兼容仍在使用它的旧会话。
  */
 export const ZHIPU_MODELS = ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx'] as const
 

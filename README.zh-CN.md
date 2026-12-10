@@ -31,7 +31,7 @@ pnpm build
 
 - 多会话、自动标题、重命名与删除；编辑提问、重新生成和切换消息分支。
 - 流式回答、深度思考、智能搜索、链接阅读与来源引用；支持停止和符合条件的继续生成。
-- 校验模式：在「设置 → 校验模式」中配置作答与校验模型、校验提示词和最大校验轮数，并在输入框的模型菜单中选择。第一个模型作答，其余模型依次校验（校验前剔除思考过程）；不通过时由作答模型修改回答后交给下一个模型，最后一个模型仍不通过时回到第一个校验模型继续校验，达到轮数上限即输出当前回答。校验模型的思考、搜索与工具配置跟作答模型保持一致；每一轮的思考与回答会记录在可折叠的「校验过程」中（默认收起，流式输出思考时自动展开，开始输出正文或步骤完成后收起），会话左上角显示当前校验模式名称。展开校验过程时保持当前阅读位置并显示悬浮关闭按钮，关闭后滚动到该回答底部。
+- 校验模式：在「设置 → 校验模式」中配置作答与校验模型、校验提示词和最大校验轮数，并在输入框的模型菜单中选择。第一个模型作答，其余模型依次校验（校验前剔除思考过程）；不通过时由作答模型修改回答后交给下一个模型，最后一个模型仍不通过时回到第一个校验模型继续校验，达到轮数上限即输出当前回答。校验与修改回答都会带上之前的对话历史，但只审查最新一次回答。校验模型的思考、搜索与工具配置跟作答模型保持一致；每一轮的思考与回答会记录在可折叠的「校验过程」中（默认收起，流式输出思考时自动展开，开始输出正文或步骤完成后收起），会话左上角显示当前校验模式名称。展开校验过程时保持当前阅读位置并显示悬浮关闭按钮，关闭后滚动到该回答底部。
 - 附件上传、粘贴与拖拽，语音输入和回复朗读；移动端录音时输入框首行显示实时频谱。
 - Markdown、代码高亮、KaTeX 公式和 Mermaid 图表。
 - 简体中文与英文、浅色与深色主题、移动端布局、位置设置、历史导入导出。
@@ -56,7 +56,7 @@ API Key 和设置保存在浏览器 localStorage，会话及附件原件保存�
 
 [rspack.config.ts](rspack.config.ts) 默认连接 `https://api.deepseek.com`，开发时把智谱的 OpenAI 兼容接口代理到 `/zhipu-api`。`createConfig({ apiOrigin, zhipuApiOrigin, devServer })` 支持自定义 API 地址和开发服务器代理。`open.bigmodel.cn` 的 `/chat/completions` 不返回 CORS 头，生产部署需把 `zhipuApiOrigin` 指向同源的转发服务。
 
-聊天支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`，Anthropic 兼容的 Messages / Files API）和智谱（`glm-5.4` / `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx`，OpenAI 兼容的对话补全，带 `thinking` / `reasoning_effort`，附件走异步文件解析接口（`Prime` / `Expert` / `Lite` 可选，默认 `Lite`））。模型设置中的「推理程度」同时用于 DeepSeek 的 `output_config` 和智谱的 `reasoning_effort`，DeepSeek 的其他请求扩展保持不变。语音使用 ASR / TTS 接口，固定使用 DeepSeek 的 API Key。DeepSeek 请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准。
+聊天支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`，Anthropic 兼容的 Messages / Files API）和智谱（`glm-5.4` / `glm-5.3` / `glm-5.3-flash`，OpenAI 兼容的对话补全，带 `thinking` / `reasoning_effort`，附件走异步文件解析接口（`Prime` / `Expert` / `Lite` 可选，默认 `Lite`））。模型设置中的「推理程度」同时用于 DeepSeek 的 `output_config` 和智谱的 `reasoning_effort`，DeepSeek 的其他请求扩展保持不变。语音使用 ASR / TTS 接口，固定使用 DeepSeek 的 API Key。DeepSeek 请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准。
 
 ## 网络搜索与抓取
 

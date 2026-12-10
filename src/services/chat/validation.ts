@@ -29,9 +29,10 @@ export const DEFAULT_VALIDATION_ROUNDS = 3
 
 /**
  * 默认校验提示词：追加在系统提示词之后。
- * 要求校验模型先列出问题，并在最后一行给出机器可解析的结论。
+ * 多轮对话时只审查最后一条 assistant 消息（最新回答），历史消息仅作上下文；
+ * 先列出问题，并在最后一行给出机器可解析的结论。
  */
-export const DEFAULT_VALIDATION_PROMPT = `You are a strict reviewer of the answer above. Judge only the final answer text, never the thinking or reasoning process. Check the answer against the question for correctness, logical consistency, completeness, and clarity.
+export const DEFAULT_VALIDATION_PROMPT = `You are a strict reviewer of the latest answer (the last assistant message). Judge only that answer's final text, never the thinking or reasoning process, and treat earlier messages as context only. Check the latest answer against the latest user question for correctness, logical consistency, completeness, and clarity.
 
 Reply in the same language as the question. Briefly list the concrete problems and how to fix them. Then end with exactly one of these lines, on its own line:
 
@@ -46,9 +47,12 @@ const fallbackPrompt = (prompt: string) => prompt.trim() || DEFAULT_VALIDATION_P
 export const buildValidationSystemPrompt = (systemPrompt: string, prompt: string) =>
   `${systemPrompt.trim()}\n\n${fallbackPrompt(prompt)}`
 
-/** 评审用的提问：只包含提问文本与最终回答正文，思考过程不进入校验请求 */
-export const buildValidationRequest = (question: string, answer: string) =>
-  `[Question]\n${question.trim() || '(no text)'}\n\n[Answer under review]\n${answer.trim()}`
+/**
+ * 校验请求的最后一条用户消息：提问与回答已在对话中，只需指定审查目标与结论格式。
+ * 历史消息作为上下文，只审查最后一条 assistant 消息。
+ */
+export const buildValidationRequest = () =>
+  'Review only the latest answer above (the last assistant message) against the latest user question. Earlier messages are context only. End with VERDICT: PASS or VERDICT: FAIL.'
 
 /** 修改回答的指令：让作答模型按校验意见重写完整回答 */
 export const buildRevisionInstruction = (feedback: string) =>

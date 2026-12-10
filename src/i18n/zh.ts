@@ -105,7 +105,7 @@ export const zh = {
   settingsModelMaxTokensDescription: '单次请求允许生成的最大 Token 数（1–1000000）。',
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
-    '智谱 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX 的采样温度（0–1，默认 0.2），值越低越稳定，越高越发散；仅影响智谱模型。',
+    '智谱 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash 的采样温度（0–1，默认 0.2），值越低越稳定，越高越发散；仅影响智谱模型。',
   settingsModelZhipuParseTool: '文件解析服务',
   settingsModelZhipuParseToolDescription:
     '附件的智谱异步文件解析服务：Prime 按页计费（0.12 元/页），适合复杂版式与图文混排；Expert 按页计费（0.012 元/页），只支持 PDF；Lite 当前免费、解析速度快，只返回纯文本。默认 Lite。',

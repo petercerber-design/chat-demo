@@ -75,6 +75,9 @@ const truncate = (text: string, limit: number) => {
   return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : text
 }
 
+/** 硬截断到 API 限制的字符数，不追加省略号（如 ori_question 必须为 1–128 字符） */
+const limitChars = (text: string, limit: number) => Array.from(text).slice(0, limit).join('')
+
 /** 读取 JSON 响应体；非 JSON 或非对象按协议错误处理 */
 const readJsonBody = async (response: Response) => {
   const raw = await response.text()
@@ -185,7 +188,7 @@ export const searchWeb = async (
     throw new ApiError('http', 'search query is empty')
   }
   const body: Record<string, unknown> = {
-    query: truncate(trimmed, MAX_QUERY_CHARS),
+    query: limitChars(trimmed, MAX_QUERY_CHARS),
     count: Number.isFinite(count)
       ? Math.min(Math.max(Math.round(count), SEARCH_COUNT_LIMITS.min), SEARCH_COUNT_LIMITS.max)
       : 10,
@@ -193,7 +196,7 @@ export const searchWeb = async (
   }
   const original = oriQuestion?.trim()
   if (original) {
-    body.ori_question = truncate(original, MAX_QUERY_CHARS)
+    body.ori_question = limitChars(original, MAX_QUERY_CHARS)
   }
   const response = await postTool(apiKey, 'search', body, signal)
   if (!Array.isArray(response.results)) {
