@@ -34,11 +34,19 @@ export type ZhipuToolCall = {
 /**
  * 智谱 GLM 模型只接收文本消息；文件在发送前已由文件解析接口转成文本。
  * 搜索 / 抓取改为客户端工具调用：assistant 带回 tool_calls，随后用 role: tool 回传执行结果。
+ * reasoning_content 是模型生成的思考（OpenAI 兼容字段）：保留式思考与交错式思考都要求
+ * 把完整、未修改的思考原样传回，模型才能接着原来的思路继续。
  */
 export type ZhipuMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string }
-  | { role: 'assistant'; content: string; tool_calls?: ZhipuToolCall[] }
+  | {
+      role: 'assistant'
+      content: string
+      /** 该轮（或该次请求）模型生成的完整思考；缺失时服务端按没有思考处理 */
+      reasoning_content?: string
+      tool_calls?: ZhipuToolCall[]
+    }
   | { role: 'tool'; tool_call_id: string; content: string }
 
 /** OpenAI 兼容的函数工具定义：搜索 / 抓取工具由应用执行 */
@@ -60,8 +68,13 @@ export type ZhipuChatRequest = {
   messages: ZhipuMessage[]
   /** 与 OpenAI 一致，固定开启流式 */
   stream: true
-  /** 智谱 GLM 模型不支持关闭思考 */
-  thinking: { type: 'enabled' }
+  /**
+   * 智谱 GLM 模型不支持关闭思考。
+   * clear_thinking 决定是否清除历史轮次的 reasoning_content：false 为保留式思考，
+   * 服务端保留历史思考，续写时模型能接着原来的推理继续；true 则丢弃历史思考、从头重新推理。
+   * 默认值随模型版本变化（GLM-5.4 及以上 false，其余模型 true），因此这里要求显式指定。
+   */
+  thinking: { type: 'enabled'; clear_thinking: boolean }
   reasoning_effort: ReasoningEffort
   temperature: number
   max_tokens?: number
@@ -295,8 +308,8 @@ export async function* streamZhipuMessage(
   }
 
   let started = false
+  /** 当前打开的思考块；关块后置空，之后再来的思考另起一块（交错式思考不丢内容） */
   let thinkingIndex: number | null = null
-  let thinkingClosed = false
   let textIndex: number | null = null
   let nextIndex = 0
   let stopReason: StopReason | undefined
@@ -357,9 +370,9 @@ export async function* streamZhipuMessage(
     }
     const content = typeof delta.content === 'string' ? delta.content : ''
     if (content) {
-      if (thinkingIndex !== null && !thinkingClosed) {
-        thinkingClosed = true
+      if (thinkingIndex !== null) {
         yield { type: 'content_block_stop', index: thinkingIndex }
+        thinkingIndex = null
       }
       if (textIndex === null) {
         textIndex = nextIndex++
@@ -397,6 +410,11 @@ export async function* streamZhipuMessage(
       }
     }
     stopReason = toStopReason(choice.finish_reason) ?? stopReason
+    // 结束帧与用量都到齐后不必再等 [DONE]：服务端可能在发送结束后保持连接不关闭，
+    // 继续等待会让回答一直停在流式状态，拿不到「继续生成」等结束态操作。
+    if (stopReason && usage) {
+      break
+    }
   }
 
   // 没有 [DONE] 也没有结束原因：按断流处理，已收到的内容由调用方决定是否保留。
@@ -406,7 +424,7 @@ export async function* streamZhipuMessage(
   if (textIndex !== null) {
     yield { type: 'content_block_stop', index: textIndex }
   }
-  if (thinkingIndex !== null && !thinkingClosed) {
+  if (thinkingIndex !== null) {
     yield { type: 'content_block_stop', index: thinkingIndex }
   }
   // 工具调用不展示流式参数：拼好后作为一个完整块下发，与 Anthropic 的服务端工具块一致。

@@ -36,15 +36,17 @@ import {
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
 import { showCompletionNotice } from './notifications.js'
-import { addUsage, isOutputTruncated } from './tokens.js'
+import { addUsage } from './tokens.js'
 import {
   applyEvent,
   appendClientToolMessages,
   canContinueReply,
   getContextRounds,
   getPendingToolUses,
+  getReplyGeneratedLength,
   getReplyText,
   settleReply,
+  shouldAutoContinue,
   toRequestMessages,
 } from './reply.js'
 import { appendZhipuToolMessages, createZhipuRequest, toZhipuMessages } from './zhipu.js'
@@ -1861,10 +1863,15 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         // 抓取工具始终声明，搜索工具按智能搜索开关声明，执行体是 DeepSeek Search / Fetch API。
         const useClientTools = curModel !== 'deepseek-flash'
         const maxToolRounds = useClientTools ? searchMaxRounds : 0
-        /** 本次请求开始前的正文长度：自动续写没有产生新内容时不再重复请求 */
-        const textLength = getReplyText(reply).length
+        /** 本次请求开始前已生成的内容长度（正文 + 思考）：自动续写没有产生新内容时不再重复请求 */
+        const generatedLength = getReplyGeneratedLength(reply)
         // 续写时 reply.blocks 已包含原回答；工具往返只拼本轮新产生的块，避免重复发送。
         const replyBlocksOffset = reply.blocks.length
+        /**
+         * 续写前缀不能简单拼接（含工具往返，或回答被校验修改过）：
+         * 重发整条往返，再把末尾已生成的正文 / 思考作为 assistant 前缀。
+         */
+        const resendPrefix = Boolean(prepared.prefix && !prepared.prefix.prefix)
         for (let round = 0; ; round += 1) {
           const allowTools = round < maxToolRounds
           const events =
@@ -1876,7 +1883,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                     prepared.question,
                     prepared.prefix
                   )
-                  appendZhipuToolMessages(messages, reply.blocks.slice(replyBlocksOffset))
+                  appendZhipuToolMessages(
+                    messages,
+                    resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
+                    resendPrefix
+                  )
                   return streamZhipuMessage(
                     apiKey,
                     createZhipuRequest({
@@ -1904,8 +1915,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                   )
                   appendClientToolMessages(
                     messages,
-                    reply.blocks.slice(replyBlocksOffset),
-                    initial.thinking ?? false
+                    resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
+                    initial.thinking ?? false,
+                    resendPrefix
                   )
                   return streamMessage(
                     apiKey,
@@ -1984,17 +1996,18 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         }
         // 本次请求结束：先把用量并入整条回答的累计值，再判断是否需要自动续写。
         countUsage()
-        // 自动续写：输出被截断时把已生成的内容作为 assistant 前缀再请求一次，
-        // 相当于自动点击「继续生成」；含工具往返、安全拒绝或模板提示的回答不能作为前缀。
+        // 自动续写：输出被截断（含思考阶段被打断、含工具往返的回答）时，
+        // 自动把已生成的内容作为 assistant 前缀再请求一次，不需要用户点「继续生成」。
         if (
-          autoContinue &&
-          continuations < autoContinueLimit &&
-          !controller.signal.aborted &&
-          reply.status === 'done' &&
-          // 没有产生新正文时不再请求，避免空转到次数上限
-          getReplyText(reply).length > textLength &&
-          canContinueReply({ ...reply, status: 'stopped' }) &&
-          isOutputTruncated(curModel, reply.stopReason, reply.usage)
+          shouldAutoContinue({
+            reply,
+            enabled: autoContinue,
+            continuations,
+            limit: autoContinueLimit,
+            aborted: controller.signal.aborted,
+            generatedBefore: generatedLength,
+            model: curModel,
+          })
         ) {
           continuations += 1
           // 保留已生成的内容与用量，只清掉本次请求的结束状态
@@ -2056,6 +2069,14 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         if (error instanceof ApiError && error.kind === 'interrupted' && reply.stopReason) {
           // 已收到 message_delta 的结束原因，只是缺了结尾的 message_stop
           reply = settleReply(reply, 'done', Date.now())
+        } else if (
+          error instanceof ApiError &&
+          error.kind === 'interrupted' &&
+          getReplyGeneratedLength(reply) > 0
+        ) {
+          // 断流且没收到结束原因：已生成的正文 / 思考按「已停止」保留，可以继续生成，
+          // 不要按报错收尾——报错回复既不能续写，也没有可展示的原因。
+          reply = settleReply(reply, 'stopped', Date.now())
         } else if (error instanceof ApiError) {
           reply = settleReply(reply, 'error', Date.now(), {
             kind: error.kind,

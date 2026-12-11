@@ -61,7 +61,11 @@ export type UserMessage = MessageBranch & {
   createdAt: number
 }
 
-/** 思考块：thinking_delta 累积，签名随 signature_delta 到达；历史轮次的思考服务端会丢弃，不回传 */
+/**
+ * 思考块：thinking_delta 累积，签名随 signature_delta 到达。
+ * DeepSeek 会丢弃历史轮次的思考，只回传续写前缀里带签名的思考；
+ * 智谱 GLM 的保留式思考要求把完整思考原样回传（见 services/chat/zhipu.ts）。
+ */
 export type ThinkingPart = {
   type: 'thinking'
   thinking: string
@@ -194,7 +198,11 @@ export type AssistantMessage = MessageBranch & {
   }
   /** 校验过程记录：每一轮作答 / 校验的思考与正文，按执行顺序排列 */
   validationTurns?: ValidationTurn[]
-  /** 是否允许作为续写前缀；仍需满足回复状态与内容限制。 */
+  /**
+   * 是否可以作为「简单」续写前缀（纯思考 + 正文）。
+   * 含客户端工具往返或被校验修改过的回复为 false：续写时改为重发整条往返，
+   * 再把末尾已生成的内容作为 assistant 前缀（见 services/chat/reply.ts 的 canContinueReply）。
+   */
   prefix: boolean
   status: ReplyStatus
   /** 可识别的内容块按接收顺序排列；续写产生的块追加在已有块之后 */

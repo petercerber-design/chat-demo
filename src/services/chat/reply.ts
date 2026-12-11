@@ -1,5 +1,6 @@
 import type {
   AssistantBlockParam,
+  ChatModel,
   FileBlockParam,
   MessageParam,
   MessageStreamEvent,
@@ -16,6 +17,7 @@ import type {
   ReplyStatus,
   UserMessage,
 } from './types.js'
+import { isOutputTruncated } from './tokens.js'
 import { toToolResultText } from './tools.js'
 
 /**
@@ -107,7 +109,7 @@ export const applyEvent = (
       blockIndexes.set(event.index, next.blocks.length)
       return {
         ...next,
-        // 客户端工具往返的回复不能作为续写前缀。
+        // 含客户端工具往返的回答不能简单拼前缀；续写时改为重发整条往返。
         prefix: block.type === 'tool_use' ? false : next.prefix,
         blocks: [...next.blocks, block],
       }
@@ -200,14 +202,32 @@ export const getReplyText = (reply: AssistantMessage) =>
   reply.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('')
 
 /**
+ * 一条回复已生成的内容长度：正文与思考都算。
+ * 自动续写用它判断本次请求有没有产生新内容——思考被截断时还没有正文，
+ * 只看正文会误判成「没有进展」，从而不自动续写。
+ */
+export const getReplyGeneratedLength = (reply: AssistantMessage) =>
+  reply.blocks.reduce(
+    (total, block) =>
+      block.type === 'text'
+        ? total + block.text.length
+        : block.type === 'thinking'
+          ? total + block.thinking.length
+          : total,
+    0
+  )
+
+/**
  * 只有正常达到输出上限或被停止的回复可续写，报错回复不能续写。
- * 末条限制由调用方判断，拒绝和客户端工具调用不能续写。
- * 本轮含服务端工具调用或结果（含 READ_LINK 和孤立结果块）的回复不能续写。
+ * 末条限制由调用方判断，安全拒绝不能续写。
+ * 本轮含服务端工具调用或结果（含 READ_LINK 和孤立结果块）的回复不能续写——
+ * 这类块无法重新发给服务端；客户端工具往返（tool_use / tool_result）可以续写，
+ * 续写时重发整条往返，再把末尾已生成的内容作为前缀。
+ * 还有没拿到结果的工具调用时不能续写：请求里无法组成完整的工具往返。
  * 服务端模板提示不能作为续写前缀。
  */
 export const canContinueReply = (reply: AssistantMessage): boolean => {
   if (
-    !reply.prefix ||
     reply.stopReason === 'refusal' ||
     reply.stopReason === 'tool_use' ||
     reply.blocks.some(
@@ -215,10 +235,9 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
         block.type === 'server_tool_use' ||
         block.type === 'web_search_tool_result' ||
         block.type === 'web_fetch_tool_result' ||
-        block.type === 'tool_use' ||
-        block.type === 'tool_result' ||
         (block.type === 'text' && block.isTemplate)
-    )
+    ) ||
+    getPendingToolUses(reply.blocks).length > 0
   ) {
     return false
   }
@@ -227,6 +246,43 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
     (reply.status === 'done' && reply.stopReason === 'max_tokens')
   )
 }
+
+/**
+ * 是否自动续写（相当于自动点击「继续生成」）：
+ * - 开关打开、请求没有中止、还没到次数上限；
+ * - 本次请求确实产生了新内容（正文或思考），避免空转到次数上限；
+ * - 回复可以作为续写前缀：纯正文 / 思考的回复拼前缀，含客户端工具往返的回复重发整条往返；
+ * - 输出被截断（max_tokens 或智谱 GLM 的提前结束），
+ *   或者正常结束却还没有任何正文（思考阶段被打断，接着想）。
+ */
+export const shouldAutoContinue = ({
+  reply,
+  enabled,
+  continuations,
+  limit,
+  aborted,
+  generatedBefore,
+  model,
+}: {
+  reply: AssistantMessage
+  enabled: boolean
+  /** 本条回答已经自动续写的次数 */
+  continuations: number
+  /** 允许的最大自动续写次数 */
+  limit: number
+  aborted: boolean
+  /** 本次请求开始前已生成的内容长度（正文 + 思考） */
+  generatedBefore: number
+  model: ChatModel | null | undefined
+}) =>
+  enabled &&
+  continuations < limit &&
+  !aborted &&
+  reply.status === 'done' &&
+  getReplyGeneratedLength(reply) > generatedBefore &&
+  canContinueReply({ ...reply, status: 'stopped' }) &&
+  (isOutputTruncated(model, reply.stopReason, reply.usage) ||
+    (reply.stopReason === 'end_turn' && getReplyText(reply).trim() === ''))
 
 /**
  * 已结束或停止且有回答文本的回复才放进上下文；被安全拒绝的轮次不回传。
@@ -334,13 +390,16 @@ export const getPendingToolUses = (blocks: ReplyBlock[]): ClientToolUsePart[] =>
 /**
  * 把本轮已经完成的客户端工具往返拼进请求：
  * assistant（思考 / 正文 / tool_use）→ user（tool_result）→ …，
- * 末尾尚未产生结果的 assistant 内容不发送，交回模型继续生成。
+ * 末尾尚未产生结果的 assistant 内容默认不发送，交回模型继续生成；
+ * 续写含工具往返的回答时传 trailing，把末尾已生成的内容作为一个 assistant 前缀发出。
  * 同一条 assistant 消息里的并行工具调用，其结果必须全部放在紧随其后的同一条 user 消息里。
  */
 export const appendClientToolMessages = (
   messages: MessageParam[],
   blocks: ReplyBlock[],
-  thinking: boolean
+  thinking: boolean,
+  /** 续写：末尾已生成的正文 / 思考作为 assistant 前缀一并发出 */
+  trailing = false
 ) => {
   let assistant: AssistantBlockParam[] = []
   /** 正在拼接的文本块；遇到非文本块就结束 */
@@ -408,6 +467,10 @@ export const appendClientToolMessages = (
         ...(block.isError ? { is_error: true } : {}),
       })
     }
+  }
+  // 续写：末尾的正文 / 思考作为 assistant 前缀，模型从这段内容接着写。
+  if (trailing) {
+    flushAssistant()
   }
 }
 

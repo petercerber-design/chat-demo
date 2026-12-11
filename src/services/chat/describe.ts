@@ -31,6 +31,10 @@ export const describeReply = (reply: AssistantMessage): Notice | null => {
     if (kind === 'network') {
       return { text: translate('commonNetworkErrorToast') }
     }
+    // 断流且没有任何内容：说明连接在首个内容块前就结束了
+    if (kind === 'interrupted') {
+      return { text: translate('replyInterrupted') }
+    }
     switch (classifyStatus(status)) {
       case 'unauthorized':
         return { text: translate('replyInvalidApiKey'), action: 'apiKey' }

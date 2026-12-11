@@ -103,6 +103,7 @@ export const createConfig = ({
     new rspack.HtmlRspackPlugin({
       template: './src/index.html',
       scriptLoading: 'defer',
+      favicon: './src/assets/icons/favicon.ico',
       meta: { 'application-version': version },
     }),
     new rspack.DefinePlugin({
@@ -118,6 +119,14 @@ export const createConfig = ({
     port: 8637,
     // 智谱对话接口不支持浏览器直连，开发时统一经开发服务器转发
     proxy: zhipuDevProxy,
+    /**
+     * 开发服务器按扩展名推断 Content-Type 时没有 .ico 的映射，图标会以无类型响应返回；
+     * 这里补上标准类型，避免部分浏览器拒绝加载。
+     */
+    headers: (req): Record<string, string> => {
+      const isFavicon = req.url?.split('?')[0] === '/favicon.ico'
+      return isFavicon ? { 'Content-Type': 'image/x-icon' } : {}
+    },
     ...devServer,
   },
 })

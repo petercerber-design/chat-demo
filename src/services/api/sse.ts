@@ -45,14 +45,27 @@ export class ServerSentEventDecoder {
     return events
   }
 
-  /** 流结束：结尾的 CR 是完整的换行，其余未以空行结尾的事件按规范丢弃 */
+  /**
+   * 流结束：个别服务端在关闭连接前不补结尾空行，最后一帧（例如带 finish_reason 的结束帧）
+   * 会因此按规范被丢弃，导致拿不到结束原因。这里把残留的行按一行解析后再派发已累积的事件；
+   * 残留内容不完整时 JSON 解析会失败，由调用方忽略，不影响已收到的事件。
+   */
   end(): ServerSentEvent[] {
-    const event = this.buffer.endsWith('\r') ? this.processLine(this.buffer.slice(0, -1)) : null
-    this.buffer = ''
-    this.data = ''
-    this.hasData = false
-    this.eventType = ''
-    return event ? [event] : []
+    const events: ServerSentEvent[] = []
+    if (this.buffer !== '') {
+      // 结尾的 CR 是完整的换行，去掉后再解析
+      const line = this.buffer.endsWith('\r') ? this.buffer.slice(0, -1) : this.buffer
+      const event = this.processLine(line)
+      if (event) {
+        events.push(event)
+      }
+      this.buffer = ''
+    }
+    const event = this.dispatch()
+    if (event) {
+      events.push(event)
+    }
+    return events
   }
 
   private processLine(line: string): ServerSentEvent | null {
