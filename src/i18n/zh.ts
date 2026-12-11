@@ -119,15 +119,13 @@ export const zh = {
   settingsModelNameDescription:
     '模型切换位于输入框右下角；新对话沿用最近选择的模型，已保存的对话使用自己的模型。',
   settingsModelMaxTokens: '最大输出 Token',
-  settingsModelMaxTokensDescription: '单次请求允许生成的最大 Token 数（1–1000000）。',
+  settingsModelMaxTokensDescription:
+    '单次请求允许生成的最大 Token 数（1–1000000），默认取模型自身的输出上限（{max}）；同一厂商的模型共用该值。当前：{models}。',
   settingsModelAutoContinue: '自动续写',
   settingsModelAutoContinueDescription:
-    '回答因达到输出上限被截断时（含智谱 GLM 在约 2.48 万 tokens 处提前结束），自动带上已生成的内容继续请求，相当于自动点击「继续生成」；含工具调用、安全拒绝或模板提示的回答不续写。',
+    '回答因达到输出上限被截断时（含智谱 GLM 在约 2.48 万 tokens 处提前结束、以及用了搜索 / 链接阅读的回答），自动带上已生成的内容继续请求，相当于自动点击「继续生成」。续写次数按完成度自动决定：一直续写到不再被截断、连续没有实质新内容、或达到模型允许的输出上限为止。安全拒绝与模板提示的回答不续写。',
   settingsModelAutoContinueOn: '开启',
   settingsModelAutoContinueOff: '关闭',
-  settingsModelAutoContinueLimit: '自动续写次数',
-  settingsModelAutoContinueLimitDescription:
-    '单条回答最多自动续写的次数（1–20，默认 5）；每次续写都会重新请求一次并单独计费。',
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
     '智谱 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash 的采样温度（0–1，默认 0.2），值越低越稳定，越高越发散；仅影响智谱模型。',
@@ -176,8 +174,13 @@ export const zh = {
     '单位毫秒（100–60000），第 n 次重试等待 2 的 n 次方倍基数。',
   settingsModelReset: '恢复默认参数',
   settingsModelResetDescription:
-    '把以上参数及新对话的默认模型恢复为内置默认值，已保存的历史对话不受影响。',
+    '把以上参数及新对话的默认模型恢复为「保存的默认设置」（没有保存过时为内置默认值），已保存的历史对话不受影响；校验模式不随之改变。',
   settingsModelResetAction: '恢复默认',
+  settingsModelSaveDefault: '保存为默认设置',
+  settingsModelSaveDefaultDescription:
+    '把当前「模型设置」里的参数与默认模型保存为默认设置：之后「恢复默认参数」和重新打开页面都会使用它（校验模式不保存）。',
+  settingsModelSaveDefaultAction: '保存为默认',
+  settingsModelSaveDefaultDone: '已保存当前设置为默认设置',
   validationMode: '校验模式',
   settingDialogAsideValidationOptionLabel: '校验模式',
   settingsValidationGroupModes: '校验模式列表',

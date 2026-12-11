@@ -24,8 +24,8 @@ import {
   MODEL_CONFIG_LIMITS,
   removeValidationMode,
   resetModelConfig,
+  saveCurrentAsDefaults,
   setAutoContinue,
-  setAutoContinueLimit,
   setFileRetryBaseDelay,
   setFileRetryLimit,
   setMaxTokens,
@@ -43,7 +43,9 @@ import {
   type SafetyCheckLevel,
 } from '../../services/chat/config.js'
 import { VALIDATION_MODE_LIMITS, type ValidationMode } from '../../services/chat/validation.js'
-import { MODEL_OPTIONS } from '../../services/chat/models.js'
+import { MODEL_OPTIONS, type ModelProvider } from '../../services/chat/models.js'
+import { MODEL_INFO } from '../../services/chat/tokens.js'
+import type { ChatModel } from '../../services/api/types.js'
 import { IconButton } from '../base/IconButton.js'
 import type { ReasoningEffort, ZhipuParseTool } from '../../services/api/zhipu.js'
 import { useIsMobile } from '../../app/viewport.js'
@@ -156,7 +158,6 @@ const SettingsContent = ({
               <SettingGroup title={t('settingsModelGroupCommon')} />
               <MaxTokensSetting />
               <AutoContinueSetting />
-              <AutoContinueLimitSetting />
               <ReasoningEffortSetting />
               <SystemPromptSetting />
               <SessionCacheLimitSetting />
@@ -176,6 +177,7 @@ const SettingsContent = ({
               <ZhipuParseToolSetting />
 
               <SettingGroup title={t('settingsModelGroupReset')} />
+              <SaveDefaultsSetting />
               <ResetModelSetting />
             </>
           ) : (
@@ -455,21 +457,52 @@ const NumberSetting = ({
   )
 }
 
+/**
+ * 同一厂商的模型共用一行输出上限设置：默认值相同（取模型自身的最大输出），
+ * 一组模型写入同一个值，避免同厂商重复设置。
+ */
+const MAX_TOKEN_GROUPS = MODEL_OPTIONS.reduce<
+  { provider: ModelProvider; providerName: string; models: ChatModel[] }[]
+>((groups, option) => {
+  const group = groups.find((item) => item.provider === option.provider)
+  if (group) {
+    group.models.push(option.model)
+    return groups
+  }
+  groups.push({
+    provider: option.provider,
+    providerName: option.providerName,
+    models: [option.model],
+  })
+  return groups
+}, [])
+
 const MaxTokensSetting = () => {
   const t = useTranslate()
   const maxTokens = useModelConfig((state) => state.maxTokens)
   return (
-    <NumberSetting
-      label={t('settingsModelMaxTokens')}
-      description={t('settingsModelMaxTokensDescription')}
-      value={maxTokens}
-      {...MODEL_CONFIG_LIMITS.maxTokens}
-      onChange={setMaxTokens}
-    />
+    <>
+      {MAX_TOKEN_GROUPS.map((group) => {
+        const [first] = group.models
+        return (
+          <NumberSetting
+            key={group.provider}
+            label={`${t('settingsModelMaxTokens')} · ${group.providerName}`}
+            description={t('settingsModelMaxTokensDescription', {
+              models: group.models.join(' / '),
+              max: MODEL_INFO[first].maxOutputTokens,
+            })}
+            value={maxTokens[first]}
+            {...MODEL_CONFIG_LIMITS.maxTokens}
+            onChange={(value) => setMaxTokens(group.models, value)}
+          />
+        )
+      })}
+    </>
   )
 }
 
-/** 输出被截断时自动续写：默认开启，相当于自动点击「继续生成」 */
+/** 输出被截断时自动续写：默认开启，相当于自动点击「继续生成」；续写次数按完成度自动决定 */
 const AutoContinueSetting = () => {
   const t = useTranslate()
   const autoContinue = useModelConfig((state) => state.autoContinue)
@@ -489,21 +522,6 @@ const AutoContinueSetting = () => {
           onChange={(value) => setAutoContinue(value === 'on')}
         />
       }
-    />
-  )
-}
-
-/** 单条回答最多自动续写的次数 */
-const AutoContinueLimitSetting = () => {
-  const t = useTranslate()
-  const autoContinueLimit = useModelConfig((state) => state.autoContinueLimit)
-  return (
-    <NumberSetting
-      label={t('settingsModelAutoContinueLimit')}
-      description={t('settingsModelAutoContinueLimitDescription')}
-      value={autoContinueLimit}
-      {...MODEL_CONFIG_LIMITS.autoContinueLimit}
-      onChange={setAutoContinueLimit}
     />
   )
 }
@@ -714,6 +732,31 @@ const FileRetryBaseDelaySetting = () => {
       value={fileRetryBaseDelay}
       {...MODEL_CONFIG_LIMITS.fileRetryBaseDelay}
       onChange={setFileRetryBaseDelay}
+    />
+  )
+}
+
+/** 把当前设置保存为默认设置：之后的「恢复默认设置」与下次打开页面都按它取值 */
+const SaveDefaultsSetting = () => {
+  const t = useTranslate()
+  return (
+    <SettingCell
+      label={t('settingsModelSaveDefault')}
+      description={t('settingsModelSaveDefaultDescription')}
+      status={null}
+      action={
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          onClick={() => {
+            saveCurrentAsDefaults()
+            showToast({ key: 'settingsModelSaveDefaultDone' })
+          }}
+        >
+          {t('settingsModelSaveDefaultAction')}
+        </Button>
+      }
     />
   )
 }

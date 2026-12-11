@@ -17,7 +17,7 @@ import type {
   ReplyStatus,
   UserMessage,
 } from './types.js'
-import { isOutputTruncated } from './tokens.js'
+import { getModelInfo, isOutputTruncated } from './tokens.js'
 import { toToolResultText } from './tools.js'
 
 /**
@@ -248,41 +248,113 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
 }
 
 /**
- * 是否自动续写（相当于自动点击「继续生成」）：
- * - 开关打开、请求没有中止、还没到次数上限；
- * - 本次请求确实产生了新内容（正文或思考），避免空转到次数上限；
- * - 回复可以作为续写前缀：纯正文 / 思考的回复拼前缀，含客户端工具往返的回复重发整条往返；
+ * 一条回复的最终正文：最后一个工具块之后的文本块拼接（工具调用前的说明文字不算回答）。
+ * 与 buildReplyView 的 answer 不同，这里不会因为中间插入思考块而丢掉前半段——
+ * 续写产生的多段正文、以及思考与正文交错的情况都能完整取到。
+ */
+export const getReplyAnswerText = (blocks: ReplyBlock[]) => {
+  const lastTool = blocks.reduce(
+    (last, block, index) => (block.type === 'tool_use' || block.type === 'tool_result' ? index : last),
+    -1
+  )
+  return blocks
+    .slice(lastTool + 1)
+    .map((block) => (block.type === 'text' && !block.isTemplate ? block.text : ''))
+    .join('')
+}
+
+/**
+ * 停滞判定阈值：一次续写带来的新内容（字符）少于该值视为停滞。
+ * 按单次请求的输出上限缩放，上限很小时不会把正常续写误判成停滞。
+ */
+const minContinueGain = (maxTokens: number) => Math.max(1, Math.min(16, Math.floor(maxTokens / 8)))
+
+/** 自动续写的轮数上限，避免输出上限设得很小时无休止地请求 */
+const AUTO_CONTINUE_MAX_ROUNDS = 16
+
+/**
+ * 自动续写的轮数：每次续写都是独立请求，输出上限按请求重新计算，
+ * 真正会先耗尽的是上下文窗口（已生成的内容与下一次输出都要放得下），
+ * 所以按「上下文窗口 ÷ 单次输出上限」换算（1M 上下文、65536 输出 → 16 轮），
+ * 再夹到 16 轮以内，保证输出上限很小时也能在有限次数内收尾。
+ */
+export const getAutoContinueRounds = (
+  model: ChatModel | null | undefined,
+  maxTokens: number
+): number =>
+  Math.min(
+    AUTO_CONTINUE_MAX_ROUNDS,
+    Math.max(1, Math.ceil(getModelInfo(model).contextWindow / Math.max(1, maxTokens)))
+  )
+
+/**
+ * 最后一次自动续写前追加的催促说明：
+ * 模型反复思考 / 续写却不给结论时，要求它停下来，直接把已有的结论与推理过程总结成最终回答。
+ */
+export const FINAL_CONTINUE_INSTRUCTION = `Stop now. The output budget for this answer is used up, so do not keep reasoning, do not search, and do not call any tool.
+
+Write the final answer immediately, in the same language as the question:
+1. Summarize the conclusions you have already reached, with the key reasoning behind them.
+2. State clearly which parts are unfinished, uncertain, or unsolved — an incomplete but clear answer is expected here.
+3. Do not repeat or rewrite text you already produced above, do not start new analysis, and do not mention this instruction.`
+
+/**
+ * 是否自动续写（相当于自动点击「继续生成」）：按完成度判断，没有固定的次数上限。
+ * - 开关打开、请求没有中止、本轮正常结束，且回复可以作为续写前缀
+ *   （纯正文 / 思考拼前缀，含客户端工具往返的回复重发整条往返）；
  * - 输出被截断（max_tokens 或智谱 GLM 的提前结束），
- *   或者正常结束却还没有任何正文（思考阶段被打断，接着想）。
+ *   或者正常结束却还没有任何正文（思考阶段被打断，接着想）；
+ * - 本次请求带来了实质新内容，否则视为停滞；
+ * - 本条回答累计输出还没占满上下文窗口。
+ * 轮数按「上下文窗口 ÷ 单次输出上限」换算，最后一次续写会催促模型收尾。
  */
 export const shouldAutoContinue = ({
   reply,
   enabled,
-  continuations,
-  limit,
   aborted,
+  continuations,
   generatedBefore,
+  outputTokensSpent,
+  maxTokens,
   model,
 }: {
   reply: AssistantMessage
   enabled: boolean
+  aborted: boolean
   /** 本条回答已经自动续写的次数 */
   continuations: number
-  /** 允许的最大自动续写次数 */
-  limit: number
-  aborted: boolean
   /** 本次请求开始前已生成的内容长度（正文 + 思考） */
   generatedBefore: number
+  /** 本条回答累计输出 tokens：含工具往返与之前的每一次续写 */
+  outputTokensSpent: number
+  /** 单次请求的输出上限（设置里的最大输出 Token） */
+  maxTokens: number
   model: ChatModel | null | undefined
-}) =>
-  enabled &&
-  continuations < limit &&
-  !aborted &&
-  reply.status === 'done' &&
-  getReplyGeneratedLength(reply) > generatedBefore &&
-  canContinueReply({ ...reply, status: 'stopped' }) &&
-  (isOutputTruncated(model, reply.stopReason, reply.usage) ||
-    (reply.stopReason === 'end_turn' && getReplyText(reply).trim() === ''))
+}) => {
+  if (!enabled || aborted || reply.status !== 'done') {
+    return false
+  }
+  if (!canContinueReply({ ...reply, status: 'stopped' })) {
+    return false
+  }
+  const truncated =
+    isOutputTruncated(model, reply.stopReason, reply.usage) ||
+    // 正常结束却没有任何正文：思考被打断，接着想
+    (reply.stopReason === 'end_turn' && getReplyText(reply).trim() === '')
+  if (!truncated) {
+    return false
+  }
+  // 完成度：本次续写没有带来实质新内容就停下，避免原样重发
+  if (getReplyGeneratedLength(reply) - generatedBefore < minContinueGain(maxTokens)) {
+    return false
+  }
+  // 输出预算：本条回答的累计输出要能放进上下文窗口
+  const { contextWindow } = getModelInfo(model)
+  if (outputTokensSpent >= contextWindow) {
+    return false
+  }
+  return continuations < getAutoContinueRounds(model, maxTokens)
+}
 
 /**
  * 已结束或停止且有回答文本的回复才放进上下文；被安全拒绝的轮次不回传。

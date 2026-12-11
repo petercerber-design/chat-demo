@@ -36,13 +36,16 @@ import {
 } from './drafts.js'
 import { createLatestReminder } from './latestReminder.js'
 import { showCompletionNotice } from './notifications.js'
-import { addUsage } from './tokens.js'
+import { addUsage, getModelInfo } from './tokens.js'
 import {
   applyEvent,
   appendClientToolMessages,
   canContinueReply,
+  FINAL_CONTINUE_INSTRUCTION,
+  getAutoContinueRounds,
   getContextRounds,
   getPendingToolUses,
+  getReplyAnswerText,
   getReplyGeneratedLength,
   getReplyText,
   settleReply,
@@ -1320,6 +1323,7 @@ type ValidationTurnResult = {
 /**
  * 执行校验 / 修改回答的一次完整请求：
  * 思考、搜索工具与轮数上限跟作答模型保持一致；客户端工具由应用执行后继续请求。
+ * 与普通回答同一套完成度判定：被输出上限截断时自动续写，最后一次续写催促模型直接给出结论。
  * 返回该步骤的正文与思考过程；onText 用于把正文实时写回界面。
  */
 const streamValidationTurn = async ({
@@ -1353,6 +1357,8 @@ const streamValidationTurn = async ({
   const provider = providerOf(model)
   const apiKey = getProviderApiKey(useSettings.getState(), provider) ?? ''
   const toolApiKey = getProviderApiKey(useSettings.getState(), 'deepseek') ?? ''
+  /** 该模型的输出上限：按模型分别设置，缺省回落到模型自身的输出上限 */
+  const maxTokens = config.maxTokens[model] ?? getModelInfo(model).maxOutputTokens
   // deepseek-flash 使用服务端联网工具；其余模型改为客户端工具调用
   const useClientTools = model !== 'deepseek-flash'
   const maxToolRounds = useClientTools ? config.searchMaxRounds : 0
@@ -1380,101 +1386,139 @@ const streamValidationTurn = async ({
     status: 'pending',
     blocks: [],
   }
-  for (let round = 0; ; round += 1) {
-    const allowTools = round < maxToolRounds
-    const offset = reply.blocks.length
-    const events =
-      provider === 'zhipu'
-        ? (() => {
-            const messages = toZhipuTranscript(transcript)
-            appendZhipuToolMessages(messages, reply.blocks)
-            return streamZhipuMessage(
-              apiKey,
-              createZhipuRequest({
-                model: isZhipuModel(model) ? model : ZHIPU_MODEL,
-                system,
-                messages,
-                temperature: config.temperature,
-                reasoningEffort: config.reasoningEffort,
-                maxTokens: config.maxTokens,
-                tools: allowTools ? getZhipuTools(search) : undefined,
-              }),
-              signal
-            )
-          })()
-        : (() => {
-            const messages = toDeepseekTranscript(transcript)
-            appendClientToolMessages(messages, reply.blocks, thinking)
-            return streamMessage(
-              apiKey,
-              {
-                model,
-                system,
-                max_token: config.maxTokens,
-                messages,
-                thinking: { type: thinking ? 'enabled' : 'disabled' },
-                safety_check: { level: config.safetyCheckLevel },
-                output_config: { effort: config.reasoningEffort },
-                tools:
-                  model === 'deepseek-flash'
-                    ? serverTools(search)
-                    : allowTools
-                      ? getClientTools(search)
-                      : [],
-              },
-              signal
-            )
-          })()
-    const blockIndexes = new Map<number, number>()
-    for await (const event of events) {
-      reply = applyEvent(reply, event, Date.now(), blockIndexes)
-      if (event.type === 'content_block_start' && event.content_block.type === 'text') {
-        if (event.content_block.text) {
-          streamedText += event.content_block.text
-          onText?.(streamedText)
-        }
-      } else if (
-        event.type === 'content_block_start' &&
-        event.content_block.type === 'thinking' &&
-        event.content_block.thinking
-      ) {
-        streamedThinking += event.content_block.thinking
-        onThinking?.(streamedThinking)
-      } else if (event.type === 'content_block_delta') {
-        if (event.delta.type === 'text_delta') {
-          streamedText += event.delta.text
-          onText?.(streamedText)
-        } else if (event.delta.type === 'thinking_delta') {
-          streamedThinking += event.delta.thinking
+  /**
+   * 与普通回答同一套完成度判定：本步骤被输出上限截断时自动续写，
+   * 最后一次续写不再声明工具并催促模型直接给出结论。
+   */
+  let continuations = 0
+  for (;;) {
+    /** 本次请求开始前已生成的内容长度（正文 + 思考） */
+    const generatedBefore = getReplyGeneratedLength(reply)
+    const finalContinue =
+      config.autoContinue && continuations + 1 >= getAutoContinueRounds(model, maxTokens)
+    for (let round = 0; ; round += 1) {
+      // 最后一次续写不再声明工具：催促模型直接给出结论，避免又去检索
+      const allowTools = round < maxToolRounds && !finalContinue
+      const offset = reply.blocks.length
+      const events =
+        provider === 'zhipu'
+          ? (() => {
+              const messages = toZhipuTranscript(transcript)
+              // 续写时重发工具往返，并把已生成的正文 / 思考作为 assistant 前缀
+              appendZhipuToolMessages(messages, reply.blocks, continuations > 0)
+              if (finalContinue) {
+                messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+              }
+              return streamZhipuMessage(
+                apiKey,
+                createZhipuRequest({
+                  model: isZhipuModel(model) ? model : ZHIPU_MODEL,
+                  system,
+                  messages,
+                  temperature: config.temperature,
+                  reasoningEffort: config.reasoningEffort,
+                  maxTokens,
+                  tools: allowTools ? getZhipuTools(search) : undefined,
+                }),
+                signal
+              )
+            })()
+          : (() => {
+              const messages = toDeepseekTranscript(transcript)
+              appendClientToolMessages(messages, reply.blocks, thinking, continuations > 0)
+              if (finalContinue) {
+                messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+              }
+              return streamMessage(
+                apiKey,
+                {
+                  model,
+                  system,
+                  max_token: maxTokens,
+                  messages,
+                  thinking: { type: thinking ? 'enabled' : 'disabled' },
+                  safety_check: { level: config.safetyCheckLevel },
+                  output_config: { effort: config.reasoningEffort },
+                  tools:
+                    model === 'deepseek-flash'
+                      ? serverTools(search)
+                      : allowTools
+                        ? getClientTools(search)
+                        : [],
+                },
+                signal
+              )
+            })()
+      const blockIndexes = new Map<number, number>()
+      for await (const event of events) {
+        reply = applyEvent(reply, event, Date.now(), blockIndexes)
+        if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+          if (event.content_block.text) {
+            streamedText += event.content_block.text
+            onText?.(streamedText)
+          }
+        } else if (
+          event.type === 'content_block_start' &&
+          event.content_block.type === 'thinking' &&
+          event.content_block.thinking
+        ) {
+          streamedThinking += event.content_block.thinking
           onThinking?.(streamedThinking)
+        } else if (event.type === 'content_block_delta') {
+          if (event.delta.type === 'text_delta') {
+            streamedText += event.delta.text
+            onText?.(streamedText)
+          } else if (event.delta.type === 'thinking_delta') {
+            streamedThinking += event.delta.thinking
+            onThinking?.(streamedThinking)
+          }
         }
       }
-    }
-    // 每轮请求结束的用量计入本步骤；工具往返会带来新的 usage 对象
-    countUsage()
-    const pending = useClientTools ? getPendingToolUses(reply.blocks.slice(offset)) : []
-    if (pending.length === 0 || !allowTools) {
-      break
-    }
-    const results = await Promise.all(
-      pending.map((use) =>
-        executeClientTool(
-          use,
-          {
-            apiKey: toolApiKey,
-            searchCount: config.searchCount,
-            searchNeedContent: config.searchNeedContent,
-            question: toolQuestion,
-          },
-          signal
+      // 每轮请求结束的用量计入本步骤；工具往返会带来新的 usage 对象
+      countUsage()
+      const pending = useClientTools ? getPendingToolUses(reply.blocks.slice(offset)) : []
+      if (pending.length === 0 || !allowTools) {
+        break
+      }
+      const results = await Promise.all(
+        pending.map((use) =>
+          executeClientTool(
+            use,
+            {
+              apiKey: toolApiKey,
+              searchCount: config.searchCount,
+              searchNeedContent: config.searchNeedContent,
+              question: toolQuestion,
+            },
+            signal
+          )
         )
       )
-    )
-    reply = { ...reply, blocks: [...reply.blocks, ...results] }
+      reply = { ...reply, blocks: [...reply.blocks, ...results] }
+    }
+    // 本步骤请求结束：按完成度判断是否续写（与普通回答同一套规则）
+    reply = { ...reply, status: 'done' }
+    if (
+      !shouldAutoContinue({
+        reply,
+        enabled: config.autoContinue,
+        aborted: signal.aborted,
+        continuations,
+        generatedBefore,
+        outputTokensSpent: turnUsage?.output_tokens ?? 0,
+        maxTokens,
+        model,
+      })
+    ) {
+      break
+    }
+    continuations += 1
+    // 保留已生成的内容与用量，只清掉结束状态，下一步带上前缀 / 催促重新请求
+    reply = { ...reply, status: 'pending', stopReason: undefined, stopDetails: undefined }
   }
   return {
-    // 只取最后一个思考 / 工具块之后的正文，避免工具调用前的说明文字混入校验
-    text: (buildReplyView(reply, false).answer?.text ?? getReplyText(reply)).trim(),
+    // 只取最后一个工具块之后的正文：工具调用前的说明文字不进入校验，续写产生的多段正文完整保留
+    text: getReplyAnswerText(reply.blocks).trim(),
     thinking: reply.blocks
       .flatMap((block) => (block.type === 'thinking' ? [block.thinking] : []))
       .join('\n\n')
@@ -1847,7 +1891,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
 
         const {
           model,
-          maxTokens,
+          maxTokens: maxTokensByModel,
           systemPrompt,
           safetyCheckLevel,
           temperature,
@@ -1856,13 +1900,19 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           searchNeedContent,
           searchMaxRounds,
           autoContinue,
-          autoContinueLimit,
         } = getModelConfig()
         const curModel = initial.model ?? model
+        /** 本次请求的输出上限：按模型分别设置，缺省回落到模型自身的输出上限 */
+        const maxTokens = maxTokensByModel[curModel] ?? getModelInfo(curModel).maxOutputTokens
         // deepseek-flash 仍用服务端联网工具；其他模型改成客户端工具调用：
         // 抓取工具始终声明，搜索工具按智能搜索开关声明，执行体是 DeepSeek Search / Fetch API。
         const useClientTools = curModel !== 'deepseek-flash'
         const maxToolRounds = useClientTools ? searchMaxRounds : 0
+        /**
+         * 最后一次允许的自动续写：不再声明工具，并在末尾追加催促说明，
+         * 要求模型停止推理、直接总结当前结论（哪怕问题没解决），避免反复思考不给结果。
+         */
+        const finalContinue = autoContinue && continuations + 1 >= getAutoContinueRounds(curModel, maxTokens)
         /** 本次请求开始前已生成的内容长度（正文 + 思考）：自动续写没有产生新内容时不再重复请求 */
         const generatedLength = getReplyGeneratedLength(reply)
         // 续写时 reply.blocks 已包含原回答；工具往返只拼本轮新产生的块，避免重复发送。
@@ -1873,7 +1923,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
          */
         const resendPrefix = Boolean(prepared.prefix && !prepared.prefix.prefix)
         for (let round = 0; ; round += 1) {
-          const allowTools = round < maxToolRounds
+          // 最后一次续写不再声明工具：催促模型直接给出结论，避免又去检索
+          const allowTools = round < maxToolRounds && !finalContinue
           const events =
             provider === 'zhipu'
               ? // 智谱：OpenAI 兼容接口，GLM 模型只接收文本，附件使用解析出的文本
@@ -1888,6 +1939,10 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                     resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
                     resendPrefix
                   )
+                  if (finalContinue) {
+                    // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
+                    messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                  }
                   return streamZhipuMessage(
                     apiKey,
                     createZhipuRequest({
@@ -1919,6 +1974,10 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                     initial.thinking ?? false,
                     resendPrefix
                   )
+                  if (finalContinue) {
+                    // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
+                    messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                  }
                   return streamMessage(
                     apiKey,
                     {
@@ -2002,10 +2061,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           shouldAutoContinue({
             reply,
             enabled: autoContinue,
-            continuations,
-            limit: autoContinueLimit,
             aborted: controller.signal.aborted,
+            continuations,
             generatedBefore: generatedLength,
+            // 本条回答累计输出（含工具往返与之前的每次续写），用于判断是否已到模型输出上限
+            outputTokensSpent: totalUsage?.output_tokens ?? reply.usage?.output_tokens ?? 0,
+            maxTokens,
             model: curModel,
           })
         ) {

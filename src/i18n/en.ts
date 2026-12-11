@@ -125,15 +125,13 @@ export const en = {
   settingsModelNameDescription:
     'Switch models from the bottom-right of the input box. New chats use the most recently selected model; saved chats keep their own.',
   settingsModelMaxTokens: 'Max output tokens',
-  settingsModelMaxTokensDescription: 'Maximum number of tokens generated per request (1–1000000).',
+  settingsModelMaxTokensDescription:
+    'Maximum number of tokens generated per request (1–1000000). Defaults to the model output ceiling ({max}); models from the same provider share one value. Current: {models}.',
   settingsModelAutoContinue: 'Auto-continue',
   settingsModelAutoContinueDescription:
-    'When an answer is cut off by the output limit (Zhipu GLM also stops early at about 24.8K output tokens), resend the request with the text generated so far, as if clicking "Continue" automatically. Answers with tool calls, refusals, or template responses are not continued.',
+    'When an answer is cut off by the output limit (Zhipu GLM also stops early at about 24.8K output tokens, and answers with search / link reading can be cut off too), resend the request with the content generated so far, as if clicking "Continue" automatically. How many times it continues is decided by completion: it keeps going until the answer is no longer truncated, a continuation adds no real content, or the model output ceiling is reached. Refusals and template responses are not continued.',
   settingsModelAutoContinueOn: 'On',
   settingsModelAutoContinueOff: 'Off',
-  settingsModelAutoContinueLimit: 'Auto-continue rounds',
-  settingsModelAutoContinueLimitDescription:
-    'Maximum number of automatic continuations for one answer (1–20, default 5). Each continuation is a separate request and is billed separately.',
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
     'Sampling temperature for Zhipu GLM-5.4 / GLM-5.3 / GLM-5.3-Flash (0–1, default 0.2). Lower is more stable, higher is more varied. Zhipu models only.',
@@ -183,8 +181,13 @@ export const en = {
     'Milliseconds (100–60000). The n-th retry waits 2 to the power of n times this base.',
   settingsModelReset: 'Restore defaults',
   settingsModelResetDescription:
-    'Restore the parameters above and the default model for new chats to their built-in defaults. Saved chats are not affected.',
+    'Restore the parameters above and the default model for new chats to the saved defaults (built-in defaults if none were saved). Saved chats and check modes are not affected.',
   settingsModelResetAction: 'Restore',
+  settingsModelSaveDefault: 'Save as defaults',
+  settingsModelSaveDefaultDescription:
+    'Save the current model settings and default model as the defaults: "Restore defaults" and the next page load use them from then on (check modes are not saved).',
+  settingsModelSaveDefaultAction: 'Save as default',
+  settingsModelSaveDefaultDone: 'Saved the current settings as defaults',
   validationMode: 'Check mode',
   settingDialogAsideValidationOptionLabel: 'Check modes',
   settingsValidationGroupModes: 'Check modes',

@@ -4,6 +4,7 @@ import { createId } from '../../utils/id.js'
 import type { ChatModel } from '../api/types.js'
 import { ZHIPU_PARSE_TOOLS, type ReasoningEffort, type ZhipuParseTool } from '../api/zhipu.js'
 import { SEARCH_COUNT_LIMITS } from '../api/search.js'
+import { MODEL_INFO } from './tokens.js'
 import { isChatModel } from './models.js'
 import {
   DEFAULT_VALIDATION_PROMPT,
@@ -19,13 +20,15 @@ export type SafetyCheckLevel = 'low' | 'high'
 /** 生成请求与本地缓存的可调参数，默认值即原先硬编码在 chat/store.ts 中的常量。 */
 export type ModelConfig = {
   model: ChatModel
-  maxTokens: number
+  /**
+   * 单次请求的输出上限，按模型分别保存（同厂商默认值相同的模型在设置里共用一行）。
+   * 默认取模型自身的最大输出，见 DEFAULT_MAX_TOKENS。
+   */
+  maxTokens: Record<ChatModel, number>
   /** 智谱 GLM 模型的采样温度（0–1，默认 0.2）；DeepSeek 请求不使用 */
   temperature: number
-  /** 输出被截断时自动续写（相当于自动点击「继续生成」），默认开启 */
+  /** 输出被截断时自动续写（相当于自动点击「继续生成」），默认开启；续写次数按完成度自动决定 */
   autoContinue: boolean
-  /** 单条回答最多自动续写的次数 */
-  autoContinueLimit: number
   /** 智谱异步文件解析使用的服务：prime 高精度、expert 面向 PDF、lite 免费（默认） */
   zhipuParseTool: ZhipuParseTool
   /** 推理程度：DeepSeek 的 output_config.effort 与智谱的 reasoning_effort 共用 */
@@ -52,7 +55,6 @@ const KEYS = {
   maxTokens: 'chat-demo:max-tokens',
   temperature: 'chat-demo:temperature',
   autoContinue: 'chat-demo:auto-continue',
-  autoContinueLimit: 'chat-demo:auto-continue-limit',
   zhipuParseTool: 'chat-demo:zhipu-parse-tool',
   reasoningEffort: 'chat-demo:reasoning-effort',
   searchCount: 'chat-demo:search-count',
@@ -67,19 +69,20 @@ const KEYS = {
   validationModeId: 'chat-demo:validation-mode-id',
 } as const
 
-/** 旧版本按智谱内置搜索保存的设置：仅用于迁移搜索条数，重置时一并清除 */
+/** 旧版本保存、已不再使用的设置：重置设置时一并清除 */
 const LEGACY_SEARCH_COUNT_KEY = 'chat-demo:zhipu-search-count'
 const LEGACY_KEYS = [
   LEGACY_SEARCH_COUNT_KEY,
   'chat-demo:zhipu-search-engine',
   'chat-demo:zhipu-web-fetch',
+  // 自动续写改为按完成度自动决定上限，不再有次数设置
+  'chat-demo:auto-continue-limit',
 ] as const
 
 /** 数值参数的取值范围，读设置和写设置时统一夹取，避免手改 localStorage 写出越界值。 */
 export const MODEL_CONFIG_LIMITS = {
   maxTokens: { min: 1, max: 1_000_000 },
   temperature: { min: 0, max: 1 },
-  autoContinueLimit: { min: 1, max: 20 },
   searchCount: SEARCH_COUNT_LIMITS,
   searchMaxRounds: { min: 1, max: 100 },
   sessionCacheLimit: { min: 1, max: 50 },
@@ -123,12 +126,16 @@ Quality check before finalizing:
 Verify that all assumptions are stated, notation is consistent, edge cases are considered, necessary and sufficient conditions are not confused, and any proof or computation supports the stated conclusion. When appropriate, end with a short “Key points” or “Common pitfalls” summary.
 
 Respond in the same language as the asked question unless they request otherwise. Use LaTeX for mathematics.`
+/** 各模型的默认输出上限：取模型自身的最大输出 */
+export const DEFAULT_MAX_TOKENS: Record<ChatModel, number> = Object.fromEntries(
+  (Object.keys(MODEL_INFO) as ChatModel[]).map((model) => [model, MODEL_INFO[model].maxOutputTokens])
+) as Record<ChatModel, number>
+
 export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   model: 'deepseek-v4-pro',
-  maxTokens: 65536,
+  maxTokens: DEFAULT_MAX_TOKENS,
   temperature: 0.2,
   autoContinue: true,
-  autoContinueLimit: 5,
   zhipuParseTool: 'lite',
   reasoningEffort: 'max',
   searchCount: 10,
@@ -166,6 +173,32 @@ const write = (key: string, value: string | null) => {
 const clamp = (value: number, limits: Limits) =>
   Math.min(Math.max(Math.round(value), limits.min), limits.max)
 
+/**
+ * 用户保存的默认设置：设置页「保存为默认设置」写入；
+ * 「恢复默认设置」与下次打开页面都按这份取值，没有保存过时用内置默认值。
+ * 校验模式是配置内容，不进默认设置。
+ */
+const DEFAULTS_KEY = 'chat-demo:default-settings'
+
+const readSavedDefaults = (): Partial<ModelConfig> => {
+  const saved = read(DEFAULTS_KEY)
+  if (saved === null) {
+    return {}
+  }
+  try {
+    const parsed: unknown = JSON.parse(saved)
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Partial<ModelConfig>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 内置默认值叠加用户保存的默认设置 */
+export const getDefaultConfig = (): ModelConfig => ({
+  ...DEFAULT_MODEL_CONFIG,
+  ...readSavedDefaults(),
+})
+
 /** 未保存过或存了非法值时使用默认值，越界值夹到范围内 */
 const initialNumber = (key: string, fallback: number, limits: Limits): number => {
   const saved = read(key)
@@ -176,9 +209,39 @@ const initialNumber = (key: string, fallback: number, limits: Limits): number =>
   return Number.isFinite(value) ? clamp(value, limits) : fallback
 }
 
+/**
+ * 各模型的输出上限：按模型保存为 JSON（旧版本保存的单个数值不再沿用）。
+ * 缺失或非法的模型回落到默认值（模型自身的输出上限）。
+ */
+const initialMaxTokens = (): Record<ChatModel, number> => {
+  const defaults = getDefaultConfig().maxTokens
+  const saved = read(KEYS.maxTokens)
+  if (saved === null) {
+    return defaults
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(saved)
+  } catch {
+    return defaults
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return defaults
+  }
+  const record = parsed as Record<string, unknown>
+  const values = { ...defaults }
+  for (const model of Object.keys(defaults) as ChatModel[]) {
+    const value = record[model]
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      values[model] = clamp(value, MODEL_CONFIG_LIMITS.maxTokens)
+    }
+  }
+  return values
+}
+
 const initialModel = (): ChatModel => {
   const saved = read(KEYS.model)
-  return isChatModel(saved) ? saved : DEFAULT_MODEL_CONFIG.model
+  return isChatModel(saved) ? saved : getDefaultConfig().model
 }
 
 /** 温度保留一位小数，未保存或非法时使用默认值 */
@@ -186,7 +249,7 @@ const initialTemperature = (): number => {
   const saved = read(KEYS.temperature)
   const value = saved === null || saved.trim() === '' ? NaN : Number(saved)
   if (!Number.isFinite(value)) {
-    return DEFAULT_MODEL_CONFIG.temperature
+    return getDefaultConfig().temperature
   }
   const rounded = Math.round(value * 10) / 10
   return Math.min(
@@ -196,14 +259,14 @@ const initialTemperature = (): number => {
 }
 
 const initialReasoningEffort = (): ReasoningEffort =>
-  read(KEYS.reasoningEffort) === 'high' ? 'high' : 'max'
+  (read(KEYS.reasoningEffort) ?? getDefaultConfig().reasoningEffort) === 'high' ? 'high' : 'max'
 
 /** 文件解析服务默认 Lite，未保存过或存了非法值时回落 */
 const initialZhipuParseTool = (): ZhipuParseTool => {
   const saved = read(KEYS.zhipuParseTool)
   return ZHIPU_PARSE_TOOLS.includes(saved as ZhipuParseTool)
     ? (saved as ZhipuParseTool)
-    : DEFAULT_MODEL_CONFIG.zhipuParseTool
+    : getDefaultConfig().zhipuParseTool
 }
 
 const initialSearchCount = (): number => {
@@ -211,21 +274,23 @@ const initialSearchCount = (): number => {
   const value = saved === null || saved.trim() === '' ? NaN : Number(saved)
   return Number.isFinite(value)
     ? clamp(value, MODEL_CONFIG_LIMITS.searchCount)
-    : DEFAULT_MODEL_CONFIG.searchCount
+    : getDefaultConfig().searchCount
 }
 
-/** 需要正文默认关闭：只有明确保存过 true 才开启 */
-const initialSearchNeedContent = (): boolean => read(KEYS.searchNeedContent) === 'true'
+/** 需要正文：未保存过时按默认设置（默认关闭） */
+const initialSearchNeedContent = (): boolean =>
+  (read(KEYS.searchNeedContent) ?? String(getDefaultConfig().searchNeedContent)) === 'true'
 
-/** 自动续写默认开启：只有明确保存过 false 才关闭 */
-const initialAutoContinue = (): boolean => read(KEYS.autoContinue) !== 'false'
+/** 自动续写：未保存过时按默认设置（默认开启） */
+const initialAutoContinue = (): boolean =>
+  (read(KEYS.autoContinue) ?? String(getDefaultConfig().autoContinue)) === 'true'
 
 const initialSafetyCheckLevel = (): SafetyCheckLevel =>
-  read(KEYS.safetyCheckLevel) === 'high' ? 'high' : 'low'
+  (read(KEYS.safetyCheckLevel) ?? getDefaultConfig().safetyCheckLevel) === 'high' ? 'high' : 'low'
 
-/** 系统提示词未保存过时使用内置默认值；空串仍然保留，交给 getModelConfig 回落 */
+/** 系统提示词未保存过时使用默认设置；空串仍然保留，交给 getModelConfig 回落 */
 const initialSystemPrompt = (): string =>
-  read(KEYS.systemPrompt) ?? DEFAULT_MODEL_CONFIG.systemPrompt
+  read(KEYS.systemPrompt) ?? getDefaultConfig().systemPrompt
 
 /** 校验模式列表：格式错误或字段不全的条目直接丢弃 */
 const initialValidationModes = (): ValidationMode[] => {
@@ -245,44 +310,36 @@ const initialValidationModeId = (modes: ValidationMode[]): string | null => {
 /** 本机保存的模型参数，设置弹窗的「模型设置」「校验模式」分组读写这里 */
 export const useModelConfig = create<ModelConfig>(() => {
   const validationModes = initialValidationModes()
+  const defaults = getDefaultConfig()
   return {
     model: initialModel(),
-    maxTokens: initialNumber(
-      KEYS.maxTokens,
-      DEFAULT_MODEL_CONFIG.maxTokens,
-      MODEL_CONFIG_LIMITS.maxTokens
-    ),
+    maxTokens: initialMaxTokens(),
     systemPrompt: initialSystemPrompt(),
     temperature: initialTemperature(),
     autoContinue: initialAutoContinue(),
-    autoContinueLimit: initialNumber(
-      KEYS.autoContinueLimit,
-      DEFAULT_MODEL_CONFIG.autoContinueLimit,
-      MODEL_CONFIG_LIMITS.autoContinueLimit
-    ),
     zhipuParseTool: initialZhipuParseTool(),
     reasoningEffort: initialReasoningEffort(),
     searchCount: initialSearchCount(),
     searchNeedContent: initialSearchNeedContent(),
     searchMaxRounds: initialNumber(
       KEYS.searchMaxRounds,
-      DEFAULT_MODEL_CONFIG.searchMaxRounds,
+      defaults.searchMaxRounds,
       MODEL_CONFIG_LIMITS.searchMaxRounds
     ),
     sessionCacheLimit: initialNumber(
       KEYS.sessionCacheLimit,
-      DEFAULT_MODEL_CONFIG.sessionCacheLimit,
+      defaults.sessionCacheLimit,
       MODEL_CONFIG_LIMITS.sessionCacheLimit
     ),
     safetyCheckLevel: initialSafetyCheckLevel(),
     fileRetryLimit: initialNumber(
       KEYS.fileRetryLimit,
-      DEFAULT_MODEL_CONFIG.fileRetryLimit,
+      defaults.fileRetryLimit,
       MODEL_CONFIG_LIMITS.fileRetryLimit
     ),
     fileRetryBaseDelay: initialNumber(
       KEYS.fileRetryBaseDelay,
-      DEFAULT_MODEL_CONFIG.fileRetryBaseDelay,
+      defaults.fileRetryBaseDelay,
       MODEL_CONFIG_LIMITS.fileRetryBaseDelay
     ),
     validationModes,
@@ -303,10 +360,15 @@ export const setModel = (model: ChatModel) => {
   useModelConfig.setState({ model })
 }
 
-export const setMaxTokens = (maxTokens: number) => {
+/** 设置若干模型的输出上限：同一厂商的模型在设置页共用一行，一次写入这一组模型 */
+export const setMaxTokens = (models: readonly ChatModel[], maxTokens: number) => {
   const value = clamp(maxTokens, MODEL_CONFIG_LIMITS.maxTokens)
-  write(KEYS.maxTokens, String(value))
-  useModelConfig.setState({ maxTokens: value })
+  const next = { ...useModelConfig.getState().maxTokens }
+  for (const model of models) {
+    next[model] = value
+  }
+  write(KEYS.maxTokens, JSON.stringify(next))
+  useModelConfig.setState({ maxTokens: next })
 }
 
 export const setSystemPrompt = (systemPrompt: string) => {
@@ -333,12 +395,6 @@ export const setReasoningEffort = (reasoningEffort: ReasoningEffort) => {
 export const setAutoContinue = (autoContinue: boolean) => {
   write(KEYS.autoContinue, String(autoContinue))
   useModelConfig.setState({ autoContinue })
-}
-
-export const setAutoContinueLimit = (autoContinueLimit: number) => {
-  const value = clamp(autoContinueLimit, MODEL_CONFIG_LIMITS.autoContinueLimit)
-  write(KEYS.autoContinueLimit, String(value))
-  useModelConfig.setState({ autoContinueLimit: value })
 }
 
 export const setZhipuParseTool = (zhipuParseTool: ZhipuParseTool) => {
@@ -447,13 +503,28 @@ export const setValidationModeId = (id: string | null) => {
   useModelConfig.setState({ validationModeId })
 }
 
-/** 恢复初始默认值：清掉本机保存的键（含旧版搜索设置），下次打开页面也回到默认 */
+/**
+ * 恢复默认值：清掉本机保存的键（含旧版搜索设置），
+ * 再按「保存的默认设置」（没有保存过时为内置默认值）重置。校验模式是配置内容，不受影响。
+ */
 export const resetModelConfig = () => {
-  // 校验模式是用户配置的内容，不随模型参数一起恢复
   Object.values(KEYS)
     .filter((key) => key !== KEYS.validationModes && key !== KEYS.validationModeId)
     .forEach((key) => write(key, null))
   LEGACY_KEYS.forEach((key) => write(key, null))
   const { validationModes, validationModeId } = useModelConfig.getState()
-  useModelConfig.setState({ ...DEFAULT_MODEL_CONFIG, validationModes, validationModeId })
+  useModelConfig.setState({ ...getDefaultConfig(), validationModes, validationModeId })
+}
+
+/**
+ * 把当前设置保存为默认设置：之后「恢复默认设置」与重新打开页面都按这份取值。
+ * 校验模式是配置内容，不写入默认设置。
+ */
+export const saveCurrentAsDefaults = () => {
+  const defaults: ModelConfig = {
+    ...useModelConfig.getState(),
+    validationModes: [],
+    validationModeId: null,
+  }
+  write(DEFAULTS_KEY, JSON.stringify(defaults))
 }
