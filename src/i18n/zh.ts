@@ -200,13 +200,13 @@ export const zh = {
   settingsValidationRemoveModel: '移除模型',
   settingsValidationPrompt: '校验提示词',
   settingsValidationPromptDescription:
-    '追加在系统提示词之后；校验模型只审查最终回答正文（不含思考过程），并以 VERDICT: PASS 或 VERDICT: FAIL 结尾。',
+    '追加在系统提示词之后；校验模型只审查最终回答正文（不含思考过程）。修改过的回答会连同之前各版本和触发修改的校验意见一起提供，重点检查这次的修改是否正确。以 VERDICT: PASS 或 VERDICT: FAIL 结尾。',
   settingsValidationMaxRounds: '最大校验轮数',
   settingsValidationMaxRoundsDescription:
     '每一轮由作答模型给出一次回答（含修改后的回答）；不通过时修改回答进入下一轮，达到上限即输出当前回答（1–20，默认 3）。',
   settingsValidationGroupFlow: '执行流程',
   settingsValidationFlow:
-    '作答模型使用系统提示词回答（第 1 轮）→ 校验模型 1 校验 → 通过则直接输出；不通过则由作答模型修改回答进入下一轮 → 交给下一个校验模型继续校验 … → 最后一个校验模型仍不通过时回到第一个校验模型继续校验，达到轮数上限即输出当前回答。',
+    '作答模型使用系统提示词回答（第 1 轮）→ 校验模型 1 校验 → 通过则直接输出；不通过则由作答模型修改回答进入下一轮 → 交给下一个校验模型继续校验 … → 最后一个校验模型仍不通过时回到第一个校验模型继续校验，达到轮数上限即输出当前回答。修改回答时作答模型会先判断每条校验意见是否成立，只改确实有问题的地方，不盲从错误的意见；之后的校验带上前面的各版本，重点检查这次的修改是否正确。',
   messageValidating: '校验中：第 {round}/{maxRounds} 轮 · {model}',
   messageValidatingRevising: '正在按校验意见修改回答：第 {round}/{maxRounds} 轮',
   messageValidated: '已通过 {model} 校验',

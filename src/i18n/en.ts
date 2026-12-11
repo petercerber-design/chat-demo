@@ -207,13 +207,13 @@ export const en = {
   settingsValidationRemoveModel: 'Remove model',
   settingsValidationPrompt: 'Check prompt',
   settingsValidationPromptDescription:
-    'Appended to the system prompt. The checking model reviews only the final answer text (not the thinking process) and ends with VERDICT: PASS or VERDICT: FAIL.',
+    'Appended to the system prompt. The checking model reviews only the final answer text (not the thinking process). A revised answer is sent together with its earlier versions and the feedback behind each revision, so the check focuses on whether that revision is correct. Ends with VERDICT: PASS or VERDICT: FAIL.',
   settingsValidationMaxRounds: 'Max check rounds',
   settingsValidationMaxRoundsDescription:
     'Each round is one answer from the answering model (including revisions). A failed check revises the answer into the next round; when the limit is reached the current answer is delivered (1–20, default 3).',
   settingsValidationGroupFlow: 'How it works',
   settingsValidationFlow:
-    'The answering model replies with the system prompt (round 1) → checking model 1 reviews it → deliver immediately on PASS; otherwise the answering model revises the answer into the next round → the next checking model continues … → after the last checking model fails, the first checking model starts again, and the current answer is delivered when the round limit is reached.',
+    'The answering model replies with the system prompt (round 1) → checking model 1 reviews it → deliver immediately on PASS; otherwise the answering model revises the answer into the next round → the next checking model continues … → after the last checking model fails, the first checking model starts again, and the current answer is delivered when the round limit is reached. When revising, the answering model judges each point of feedback on its merits and only changes what is really wrong instead of following wrong advice; later checks see the earlier versions and focus on whether the revision is correct.',
   messageValidating: 'Checking {round}/{maxRounds} · {model}',
   messageValidatingRevising: 'Revising the answer from review feedback · round {round}/{maxRounds}',
   messageValidated: 'Passed the {model} check',

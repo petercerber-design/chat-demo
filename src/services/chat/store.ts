@@ -56,6 +56,7 @@ import { appendZhipuToolMessages, createZhipuRequest, toZhipuMessages } from './
 import { buildReplyView } from './view.js'
 import {
   buildRevisionInstruction,
+  buildRevisionNote,
   buildValidationRequest,
   buildValidationSystemPrompt,
   findValidationMode,
@@ -1565,6 +1566,21 @@ const runValidation = async ({
   }
   const questionText = toValidationQuestion(question)
   const historyMessages = toValidationHistory(history)
+  /**
+   * 正在校验的这条回答的产生过程：之前各版本的正文 + 触发修改的校验意见，按执行顺序排列。
+   * 校验模型据此看到多轮回答，重点检查这次的修改是否正确；
+   * 更早的对话轮次仍然只带最终回答（见 toValidationHistory）。
+   */
+  const revisionThread: PlainMessage[] = []
+  /** 已经通过修改产生的新版本数，与 revisionThread 成对出现 */
+  let revisions = 0
+  /** 完整对话：历史 → 提问 → 各版本与校验意见 → 当前最新回答 */
+  const buildAnswerThread = (): PlainMessage[] => [
+    ...historyMessages,
+    { role: 'user', content: questionText },
+    ...revisionThread,
+    { role: 'assistant', content: answer },
+  ]
   const system = buildValidationSystemPrompt(config.systemPrompt, mode.prompt)
   const maxRounds = Math.min(
     Math.max(mode.maxRounds, VALIDATION_MODE_LIMITS.maxRounds.min),
@@ -1720,24 +1736,28 @@ const runValidation = async ({
       liveReplaceAnswer = false
     }
   }
-  /** 让作答模型按校验意见重写完整回答 */
+  /** 让作答模型按校验意见辩证地修改完整回答 */
   const revise = async (round: number, feedback: string) => {
     mark({ round, maxRounds, model: answerer, passed: false, revising: true })
+    const instruction = buildRevisionInstruction(feedback)
     const { result, index } = await runTurn(
       { round, model: answerer, kind: 'answer', thinking: '', text: '' },
       {
         model: answerer,
         system: config.systemPrompt,
-        transcript: [
-          ...historyMessages,
-          { role: 'user', content: questionText },
-          ...(answer ? [{ role: 'assistant' as const, content: answer }] : []),
-          { role: 'user', content: buildRevisionInstruction(feedback) },
-        ],
+        transcript: [...buildAnswerThread(), { role: 'user', content: instruction }],
         updateAnswer: true,
       }
     )
     const next = result.text || answer
+    // 记录这一版：旧回答与触发修改的意见随下一次校验一起发出，供校验模型对比修改
+    if (result.text) {
+      revisionThread.push(
+        { role: 'assistant', content: answer },
+        { role: 'user', content: buildRevisionNote(feedback) }
+      )
+      revisions += 1
+    }
     const turn = turns[index]
     if (turn) {
       turns[index] = { ...turn, thinking: result.thinking, text: next }
@@ -1760,10 +1780,8 @@ const runValidation = async ({
           model: validator,
           system,
           transcript: [
-            ...historyMessages,
-            { role: 'user', content: questionText },
-            { role: 'assistant', content: answer },
-            { role: 'user', content: buildValidationRequest() },
+            ...buildAnswerThread(),
+            { role: 'user', content: buildValidationRequest(revisions) },
           ],
           updateAnswer: false,
         }
