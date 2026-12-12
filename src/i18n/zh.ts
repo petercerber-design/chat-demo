@@ -193,20 +193,22 @@ export const zh = {
   settingsValidationNamePlaceholder: '校验模式名称',
   settingsValidationModels: '模型列表',
   settingsValidationModelsDescription:
-    '第一个模型作答（使用系统提示词），其余模型按顺序校验；不通过时由作答模型修改回答后交给下一个模型，最多 8 个模型。',
+    '所有校验模型共用上方的校验提示词。第一个模型作答（使用系统提示词），其余模型按顺序校验；不通过时由作答模型修改回答后交给下一个模型，最多 8 个模型。',
   settingsValidationAnswerModel: '作答',
   settingsValidationCheckModel: '校验 {index}',
   settingsValidationAddModel: '添加模型',
   settingsValidationRemoveModel: '移除模型',
   settingsValidationPrompt: '校验提示词',
   settingsValidationPromptDescription:
-    '追加在系统提示词之后；校验模型只审查最终回答正文（不含思考过程）。修改过的回答会连同之前各版本和触发修改的校验意见一起提供，重点检查这次的修改是否正确。以 VERDICT: PASS 或 VERDICT: FAIL 结尾。',
+    '所有校验模式与校验模型共用；追加在系统提示词之后，只扩展同一个助手身份，不引入新身份。校验模型收到的是 user 校验包（之前已校验通过的历史对话 + 当前问题 + 另一个模型的回答），只审查当前问题的回答；后续轮次只收到新的回答，自己之前的校验意见作为 assistant 消息保留；始终看不到回答模型的思考与工具细节。以 VERDICT: PASS 或 VERDICT: FAIL 结尾。',
+  settingsValidationPromptShared: '所有校验模式与校验模型共用 · 留空使用内置默认提示词',
+  settingsValidationPromptReset: '恢复内置默认提示词',
   settingsValidationMaxRounds: '最大校验轮数',
   settingsValidationMaxRoundsDescription:
-    '每一轮由作答模型给出一次回答（含修改后的回答）；不通过时修改回答进入下一轮，达到上限即输出当前回答（1–20，默认 3）。',
+    '每一轮执行一次校验（第 1 轮校验初始回答；之后每轮先由作答模型修改回答，再交给下一个校验模型）。达到上限即输出当前回答（1–20，默认 3）。',
   settingsValidationGroupFlow: '执行流程',
   settingsValidationFlow:
-    '作答模型使用系统提示词回答（第 1 轮）→ 校验模型 1 校验 → 通过则直接输出；不通过则由作答模型修改回答进入下一轮 → 交给下一个校验模型继续校验 … → 最后一个校验模型仍不通过时回到第一个校验模型继续校验，达到轮数上限即输出当前回答。修改回答时作答模型会先判断每条校验意见是否成立，只改确实有问题的地方，不盲从错误的意见；之后的校验带上前面的各版本，重点检查这次的修改是否正确。',
+    '作答模型使用系统提示词回答（第 1 轮）→ 校验模型 1 校验 → 通过则直接输出；不通过则由作答模型修改回答进入下一轮 → 交给下一个校验模型继续校验 … → 最后一个校验模型仍不通过时回到第一个校验模型继续校验，达到轮数上限即输出当前回答。修改回答时作答模型会先判断每条校验意见是否成立，只改确实有问题的地方，不盲从错误的意见。作答模型的修改对话始终带上之前的对话、自己的历次回答和每轮不通过原因。每一轮校验收到的是 user 校验包（之前已校验通过的历史对话 + 当前问题 + 另一个模型的回答），只审查当前问题的回答；后续轮次只给新的回答，并保留校验模型自己的历史意见；回答模型的思考与工具细节始终不进入校验请求。',
   messageValidating: '校验中：第 {round}/{maxRounds} 轮 · {model}',
   messageValidatingRevising: '正在按校验意见修改回答：第 {round}/{maxRounds} 轮',
   messageValidated: '已通过 {model} 校验',

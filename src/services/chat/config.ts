@@ -9,6 +9,7 @@ import { isChatModel } from './models.js'
 import {
   DEFAULT_VALIDATION_PROMPT,
   DEFAULT_VALIDATION_ROUNDS,
+  LEGACY_DEFAULT_VALIDATION_PROMPT,
   normalizeValidationModes,
   VALIDATION_MODE_LIMITS,
   type ValidationMode,
@@ -44,6 +45,8 @@ export type ModelConfig = {
   safetyCheckLevel: SafetyCheckLevel
   fileRetryLimit: number
   fileRetryBaseDelay: number
+  /** 校验提示词：追加在系统提示词之后，所有校验模式共用 */
+  validationPrompt: string
   /** 校验模式：第一个模型作答，其余模型依次校验 */
   validationModes: ValidationMode[]
   /** 新对话选中的校验模式；null 表示使用普通模型 */
@@ -65,6 +68,7 @@ const KEYS = {
   safetyCheckLevel: 'chat-demo:safety-check-level',
   fileRetryLimit: 'chat-demo:file-retry-limit',
   fileRetryBaseDelay: 'chat-demo:file-retry-base-delay',
+  validationPrompt: 'chat-demo:validation-prompt',
   validationModes: 'chat-demo:validation-modes',
   validationModeId: 'chat-demo:validation-mode-id',
 } as const
@@ -146,6 +150,7 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   safetyCheckLevel: 'low',
   fileRetryLimit: 3,
   fileRetryBaseDelay: 1000,
+  validationPrompt: DEFAULT_VALIDATION_PROMPT,
   validationModes: [],
   validationModeId: null,
 }
@@ -176,7 +181,7 @@ const clamp = (value: number, limits: Limits) =>
 /**
  * 用户保存的默认设置：设置页「保存为默认设置」写入；
  * 「恢复默认设置」与下次打开页面都按这份取值，没有保存过时用内置默认值。
- * 校验模式是配置内容，不进默认设置。
+ * 校验模式列表是配置内容，不进默认设置；校验提示词作为设置项写入。
  */
 const DEFAULTS_KEY = 'chat-demo:default-settings'
 
@@ -292,6 +297,44 @@ const initialSafetyCheckLevel = (): SafetyCheckLevel =>
 const initialSystemPrompt = (): string =>
   read(KEYS.systemPrompt) ?? getDefaultConfig().systemPrompt
 
+/**
+ * 校验提示词：所有校验模式共用。
+ * 旧版本把提示词存在每个校验模式里，这里挑一条做一次性迁移：
+ * 优先保留用户改过的提示词；如果都还是旧版默认值，则改用新版默认值。
+ */
+const initialValidationPrompt = (): string => {
+  const saved = read(KEYS.validationPrompt)
+  if (saved !== null) {
+    return saved
+  }
+  let legacyPrompt: string | null = null
+  try {
+    const parsed: unknown = JSON.parse(read(KEYS.validationModes) ?? 'null')
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item !== null && typeof item === 'object') {
+          const prompt = (item as { prompt?: unknown }).prompt
+          if (typeof prompt === 'string' && prompt.trim()) {
+            if (prompt !== LEGACY_DEFAULT_VALIDATION_PROMPT) {
+              legacyPrompt = prompt
+              break
+            }
+            legacyPrompt ??= prompt
+          }
+        }
+      }
+    }
+  } catch {
+    // 旧数据无法解析时直接使用默认值
+  }
+  const prompt =
+    legacyPrompt && legacyPrompt !== LEGACY_DEFAULT_VALIDATION_PROMPT
+      ? legacyPrompt
+      : getDefaultConfig().validationPrompt
+  write(KEYS.validationPrompt, prompt)
+  return prompt
+}
+
 /** 校验模式列表：格式错误或字段不全的条目直接丢弃 */
 const initialValidationModes = (): ValidationMode[] => {
   try {
@@ -342,6 +385,7 @@ export const useModelConfig = create<ModelConfig>(() => {
       defaults.fileRetryBaseDelay,
       MODEL_CONFIG_LIMITS.fileRetryBaseDelay
     ),
+    validationPrompt: initialValidationPrompt(),
     validationModes,
     validationModeId: initialValidationModeId(validationModes),
   }
@@ -374,6 +418,12 @@ export const setMaxTokens = (models: readonly ChatModel[], maxTokens: number) =>
 export const setSystemPrompt = (systemPrompt: string) => {
   write(KEYS.systemPrompt, systemPrompt)
   useModelConfig.setState({ systemPrompt })
+}
+
+/** 校验提示词：所有校验模式共用；留空时请求回落到内置默认值 */
+export const setValidationPrompt = (validationPrompt: string) => {
+  write(KEYS.validationPrompt, validationPrompt)
+  useModelConfig.setState({ validationPrompt })
 }
 
 export const setTemperature = (temperature: number) => {
@@ -463,7 +513,6 @@ export const addValidationMode = (): string => {
     id: createId(),
     name: translate('settingsValidationDefaultName', { index: validationModes.length + 1 }),
     models: [answerer, validator],
-    prompt: DEFAULT_VALIDATION_PROMPT,
     maxRounds: DEFAULT_VALIDATION_ROUNDS,
   }
   saveValidationModes([...validationModes, mode])
@@ -513,12 +562,15 @@ export const resetModelConfig = () => {
     .forEach((key) => write(key, null))
   LEGACY_KEYS.forEach((key) => write(key, null))
   const { validationModes, validationModeId } = useModelConfig.getState()
-  useModelConfig.setState({ ...getDefaultConfig(), validationModes, validationModeId })
+  const defaults = getDefaultConfig()
+  // 把默认校验提示词写回，避免下次加载又从旧校验模式的 prompt 迁移一次
+  write(KEYS.validationPrompt, defaults.validationPrompt)
+  useModelConfig.setState({ ...defaults, validationModes, validationModeId })
 }
 
 /**
  * 把当前设置保存为默认设置：之后「恢复默认设置」与重新打开页面都按这份取值。
- * 校验模式是配置内容，不写入默认设置。
+ * 校验模式列表是配置内容，不写入默认设置；校验提示词作为设置项写入。
  */
 export const saveCurrentAsDefaults = () => {
   const defaults: ModelConfig = {

@@ -52,6 +52,8 @@ declare const styles: {
   readonly "validationRole": string;
   readonly "validationModelSelect": string;
   readonly "validationActions": string;
+  readonly "validationPromptActions": string;
+  readonly "validationPromptHint": string;
 };
 export = styles;
 

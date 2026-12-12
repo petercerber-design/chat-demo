@@ -56,7 +56,7 @@ import { appendZhipuToolMessages, createZhipuRequest, toZhipuMessages } from './
 import { buildReplyView } from './view.js'
 import {
   buildRevisionInstruction,
-  buildRevisionNote,
+  buildRevisionSystemPrompt,
   buildValidationRequest,
   buildValidationSystemPrompt,
   findValidationMode,
@@ -1279,7 +1279,7 @@ type PlainMessage = { role: 'user' | 'assistant'; content: string }
 
 /**
  * 交给校验模型的提问文本：提问正文 + 附件（有解析文本时一并附上）。
- * 历史轮次也只保留这个文本和最终回答，思考与工具块不进入校验 / 修改请求。
+ * 校验与修改线程只保留问题、回答正文和校验意见，思考与工具细节不进入请求。
  */
 const toValidationQuestion = ({ content, files }: UserMessage) => {
   const attachments = files
@@ -1288,7 +1288,7 @@ const toValidationQuestion = ({ content, files }: UserMessage) => {
   return [content.trim(), attachments].filter((text) => text !== '').join('\n\n')
 }
 
-/** 历史对话转成纯文本消息，供校验与再次回答使用；没有回答的轮次跳过 */
+/** 历史对话转成纯文本消息：只保留之前轮次的最终回答，不带思考与工具细节 */
 const toValidationHistory = (history: Message[]): PlainMessage[] =>
   getContextRounds(history).flatMap(([user, reply]) => {
     const question = toValidationQuestion(user)
@@ -1301,7 +1301,7 @@ const toValidationHistory = (history: Message[]): PlainMessage[] =>
       : []
   })
 
-/** 把纯文本对话转成各服务商的请求消息：校验与修改都不回传思考 */
+/** 把纯文本对话转成各服务商的请求消息：校验与修改都不回传思考与工具细节 */
 const toDeepseekTranscript = (transcript: PlainMessage[]): MessageParam[] =>
   transcript.map((message): MessageParam =>
     message.role === 'assistant'
@@ -1340,7 +1340,7 @@ const streamValidationTurn = async ({
 }: {
   model: ChatModel
   system: string
-  /** 纯文本对话；思考过程不放在这里 */
+  /** 纯文本对话；问题、回答正文与校验意见，不含思考与工具细节 */
   transcript: PlainMessage[]
   /** 原始提问，作为客户端搜索的 ori_question */
   question?: string
@@ -1544,7 +1544,7 @@ const runValidation = async ({
 }: {
   mode: ValidationMode
   reply: AssistantMessage
-  /** 已经进入上下文的对话历史；校验与修改回答都要带上 */
+  /** 已经进入上下文的对话历史；作答与校验都要作为上下文带上 */
   history: Message[]
   question: UserMessage
   signal: AbortSignal
@@ -1565,28 +1565,35 @@ const runValidation = async ({
     return reply
   }
   const questionText = toValidationQuestion(question)
+  /** 之前已通过的对话：只带最终问答正文，作为后续修改与校验的上下文 */
   const historyMessages = toValidationHistory(history)
+  const historyText = historyMessages
+    .map(
+      (message) =>
+        `${message.role === 'user' ? 'Earlier question' : 'Earlier answer'}: ${message.content}`
+    )
+    .join('\n\n')
   /**
-   * 正在校验的这条回答的产生过程：之前各版本的正文 + 触发修改的校验意见，按执行顺序排列。
-   * 校验模型据此看到多轮回答，重点检查这次的修改是否正确；
-   * 更早的对话轮次仍然只带最终回答（见 toValidationHistory）。
+   * 回答模型的对话：历史对话 → 问题 → 回答1 → 不通过原因 → 回答2 → …
+   * 每条不通过原因就是当轮修改指令，按原样保留，后续轮次能看到完整的修改历史。
    */
-  const revisionThread: PlainMessage[] = []
-  /** 已经通过修改产生的新版本数，与 revisionThread 成对出现 */
-  let revisions = 0
-  /** 完整对话：历史 → 提问 → 各版本与校验意见 → 当前最新回答 */
-  const buildAnswerThread = (): PlainMessage[] => [
+  const answerMessages: PlainMessage[] = [
     ...historyMessages,
     { role: 'user', content: questionText },
-    ...revisionThread,
     { role: 'assistant', content: answer },
   ]
-  const system = buildValidationSystemPrompt(config.systemPrompt, mode.prompt)
+  /**
+   * 校验模型的对话：user 校验包（历史 + 问题 + 另一个模型的回答）→ assistant 校验意见 → user 新回答 → …
+   * 历史与问题只在第一条校验包里出现；后续轮次只给新的回答。
+   */
+  const checkMessages: PlainMessage[] = []
+  /** 所有失败的校验意见，供最后一个校验模型失败时合并最近几条 */
+  const failedFeedbacks: string[] = []
+  const system = buildValidationSystemPrompt(config.systemPrompt, config.validationPrompt)
   const maxRounds = Math.min(
     Math.max(mode.maxRounds, VALIDATION_MODE_LIMITS.maxRounds.min),
     VALIDATION_MODE_LIMITS.maxRounds.max
   )
-  const feedbacks: string[] = []
   // 记录每一步的完整输出供界面展示；思考只在展示时折叠，不会进入后续校验请求
   const turns: ValidationTurn[] = [
     {
@@ -1744,19 +1751,18 @@ const runValidation = async ({
       { round, model: answerer, kind: 'answer', thinking: '', text: '' },
       {
         model: answerer,
-        system: config.systemPrompt,
-        transcript: [...buildAnswerThread(), { role: 'user', content: instruction }],
+        system: buildRevisionSystemPrompt(config.systemPrompt),
+        transcript: [...answerMessages, { role: 'user', content: instruction }],
         updateAnswer: true,
       }
     )
     const next = result.text || answer
-    // 记录这一版：旧回答与触发修改的意见随下一次校验一起发出，供校验模型对比修改
+    // 把这一轮的问题 / 不通过原因 / 新回答按原样留在回答模型的对话里
     if (result.text) {
-      revisionThread.push(
-        { role: 'assistant', content: answer },
-        { role: 'user', content: buildRevisionNote(feedback) }
+      answerMessages.push(
+        { role: 'user', content: instruction },
+        { role: 'assistant', content: next }
       )
-      revisions += 1
     }
     const turn = turns[index]
     if (turn) {
@@ -1774,15 +1780,18 @@ const runValidation = async ({
       const validator = validators[validatorIndex]
       throwIfAborted(signal)
       mark({ round, maxRounds, model: validator, passed: false })
+      const packet = buildValidationRequest(
+        questionText,
+        answer,
+        checkMessages.length === 0,
+        historyText
+      )
       const { result, index } = await runTurn(
         { round, model: validator, kind: 'check', thinking: '', text: '' },
         {
           model: validator,
           system,
-          transcript: [
-            ...buildAnswerThread(),
-            { role: 'user', content: buildValidationRequest(revisions) },
-          ],
+          transcript: [...checkMessages, { role: 'user', content: packet }],
           updateAnswer: false,
         }
       )
@@ -1805,7 +1814,12 @@ const runValidation = async ({
           Date.now()
         )
       }
-      feedbacks.push(verdict.feedback)
+      // 保留本轮校验包与校验意见，下一轮校验能看到自己的历史意见
+      checkMessages.push(
+        { role: 'user', content: packet },
+        { role: 'assistant', content: result.text.trim() || 'VERDICT: FAIL' }
+      )
+      failedFeedbacks.push(verdict.feedback)
       // 已达到轮数上限：不再修改回答，输出当前回答
       if (round >= maxRounds) {
         break
@@ -1816,7 +1830,7 @@ const runValidation = async ({
         round,
         validatorIndex < validators.length - 1
           ? verdict.feedback
-          : feedbacks.slice(-3).join('\n\n---\n\n')
+          : failedFeedbacks.slice(-3).join('\n\n---\n\n')
       )
       validatorIndex = validatorIndex < validators.length - 1 ? validatorIndex + 1 : 0
     }

@@ -37,12 +37,17 @@ import {
   setSessionCacheLimit,
   setSystemPrompt,
   setTemperature,
+  setValidationPrompt,
   setZhipuParseTool,
   updateValidationMode,
   useModelConfig,
   type SafetyCheckLevel,
 } from '../../services/chat/config.js'
-import { VALIDATION_MODE_LIMITS, type ValidationMode } from '../../services/chat/validation.js'
+import {
+  DEFAULT_VALIDATION_PROMPT,
+  VALIDATION_MODE_LIMITS,
+  type ValidationMode,
+} from '../../services/chat/validation.js'
 import { MODEL_OPTIONS, type ModelProvider } from '../../services/chat/models.js'
 import { MODEL_INFO } from '../../services/chat/tokens.js'
 import type { ChatModel } from '../../services/api/types.js'
@@ -782,13 +787,15 @@ const ResetModelSetting = () => {
   )
 }
 
-/** 校验模式设置：可新增多个模式，每个模式包含模型列表、校验提示词与最大校验轮数 */
+/** 校验模式设置：可新增多个模式，每个模式包含模型列表与最大校验轮数；校验提示词由所有模式共用 */
 const ValidationSettings = () => {
   const t = useTranslate()
   const validationModes = useModelConfig((state) => state.validationModes)
   const selectedModeId = useModelConfig((state) => state.validationModeId)
   return (
     <>
+      <SettingGroup title={t('settingsValidationPrompt')} />
+      <ValidationPromptSetting />
       <SettingGroup title={t('settingsValidationGroupModes')} />
       <div className={styles.validationIntro}>{t('settingsValidationDescription')}</div>
       {validationModes.length === 0 ? (
@@ -811,7 +818,7 @@ const ValidationSettings = () => {
 
 /**
  * 单个校验模式：第一个模型作答，其余模型依次校验。
- * 至少保留一个作答模型和一个校验模型；名称与提示词在失焦后写入设置。
+ * 至少保留一个作答模型和一个校验模型；名称在失焦后写入设置。
  */
 const ValidationModeEditor = ({ mode, selected }: { mode: ValidationMode; selected: boolean }) => {
   const t = useTranslate()
@@ -886,7 +893,6 @@ const ValidationModeEditor = ({ mode, selected }: { mode: ValidationMode; select
           </Button>
         </div>
       </div>
-      <ValidationPromptInput mode={mode} />
       <ValidationRoundsInput mode={mode} />
     </div>
   )
@@ -926,27 +932,45 @@ const ValidationNameInput = ({ mode }: { mode: ValidationMode }) => {
   )
 }
 
-/** 校验提示词：输入时只改本地草稿，失焦后写入设置 */
-const ValidationPromptInput = ({ mode }: { mode: ValidationMode }) => {
+/**
+ * 校验提示词：所有校验模式共用，追加在系统提示词之后。
+ * 输入时只改本地草稿，失焦后写入设置；留空时请求回落到内置默认提示词。
+ */
+const ValidationPromptSetting = () => {
   const t = useTranslate()
-  const [draft, setDraft] = useState(mode.prompt)
-  useEffect(() => setDraft(mode.prompt), [mode.prompt])
+  const validationPrompt = useModelConfig((state) => state.validationPrompt)
+  const [draft, setDraft] = useState(validationPrompt)
+  useEffect(() => setDraft(validationPrompt), [validationPrompt])
   return (
     <div className={styles.validationField}>
-      <div className={styles.label}>{t('settingsValidationPrompt')}</div>
       <div className={styles.description}>{t('settingsValidationPromptDescription')}</div>
       <textarea
         className={styles.promptInput}
         aria-label={t('settingsValidationPrompt')}
         value={draft}
+        placeholder={DEFAULT_VALIDATION_PROMPT}
         spellCheck={false}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
-          if (draft !== mode.prompt) {
-            updateValidationMode(mode.id, (current) => ({ ...current, prompt: draft }))
+          if (draft !== validationPrompt) {
+            setValidationPrompt(draft)
           }
         }}
       />
+      <div className={styles.validationPromptActions}>
+        <span className={styles.validationPromptHint}>{t('settingsValidationPromptShared')}</span>
+        <Button
+          variant="outlined"
+          size="s"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setDraft(DEFAULT_VALIDATION_PROMPT)
+            setValidationPrompt(DEFAULT_VALIDATION_PROMPT)
+          }}
+        >
+          {t('settingsValidationPromptReset')}
+        </Button>
+      </div>
     </div>
   )
 }

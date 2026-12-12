@@ -3,7 +3,8 @@ import { isChatModel } from './models.js'
 
 /**
  * 校验模式：校验模型列表的第一个模型负责作答，其余模型依次校验。
- * 提问与作答使用系统提示词；校验模型在系统提示词后追加校验提示词，只看最终回答正文（不含思考过程）。
+ * 提问与作答使用系统提示词；校验模型在系统提示词后追加校验提示词，只看回答正文，不看思考与工具细节。
+ * 校验提示词由所有校验模式共用，保存在设置中。
  */
 export type ValidationMode = {
   id: string
@@ -11,9 +12,7 @@ export type ValidationMode = {
   name: string
   /** 第一个模型作答，其余模型按顺序校验（至少两个模型） */
   models: ChatModel[]
-  /** 校验提示词：追加在系统提示词之后 */
-  prompt: string
-  /** 最大校验轮数：一轮包含全部校验模型的依次校验 */
+  /** 最大校验轮数：每轮执行一次校验，校验模型按列表顺序循环 */
   maxRounds: number
 }
 
@@ -28,13 +27,40 @@ export const VALIDATION_MODE_LIMITS = {
 export const DEFAULT_VALIDATION_ROUNDS = 3
 
 /**
- * 默认校验提示词：追加在系统提示词之后。
- * 多轮对话时只审查最后一条 assistant 消息（最新回答），历史消息仅作上下文；
- * 同一条回答被修改过时，之前各版本与触发修改的意见会按顺序出现在最新回答之前，
- * 此时除了审查最新版本本身，还要重点确认这次的修改是否正确。
- * 先列出问题，并在最后一行给出机器可解析的结论。
+ * 默认校验提示词：追加在系统提示词之后，由所有校验模式共用。
+ * 不引入新的身份，只扩展系统提示词中的数学标准；
+ * 校验模型看到的是一条 user 校验包（问题 + 另一个模型的回答），
+ * 它自己的历史校验意见作为 assistant 消息保留；回答模型的思考与工具细节不进入校验请求。
  */
-export const DEFAULT_VALIDATION_PROMPT = `You are a strict reviewer of the latest answer (the last assistant message). Judge only that answer's final text, never the thinking or reasoning process. Check it against the latest user question for correctness, logical consistency, completeness, and clarity.
+export const DEFAULT_VALIDATION_PROMPT = `The following review rules extend the standards above; they do not replace them or change your role.
+
+When the user asks you to check an answer, the user message contains the current question and another model's answer. The first user message may also include earlier conversation turns under "Earlier conversation (already checked and passed; context only)"; those earlier turns have already been checked and passed, so do not re-check or criticize them. Use them only as context for the current question; if the current answer contradicts them, report that as a problem with the current answer, but do not re-check the earlier turns themselves. Check only the answer to the current question against the standards above; do not answer the question yourself or replace the answer with a new one. Later user messages may contain new versions of the same answer; your earlier assistant replies are your previous review opinions. Use them only to see what changed. The answering model may have used search, link-reading, or other tools whose results are not shown here; do not assume an answer lacks support merely because tool results are absent. The answering model's thinking is never shown; judge only the visible answer text.
+
+Check definitions, hypotheses, conclusions, proofs, counterexamples, notation, and completeness. If the answer was revised, focus on whether the latest version actually fixed the reported problems, kept what was correct, and introduced no new errors or inconsistencies. A missing fix and a wrong fix both count as failures.
+
+Reply in the same language as the question. Briefly list the concrete problems and how to fix them; if there are none, say so. Then end with exactly one of these lines, on its own line:
+
+VERDICT: PASS
+VERDICT: FAIL
+
+Use VERDICT: PASS only when the answer is correct, complete, and can be delivered as it is.`
+
+/**
+ * 默认修改回答提示词：修改回答时追加在系统提示词之后。
+ * 同样不引入新的身份，只扩展系统提示词中的数学标准。
+ */
+export const DEFAULT_REVISION_PROMPT = `The following revision rules extend the standards above; they do not replace them or change your role.
+
+When the user asks you to revise an answer after review feedback, treat the feedback as advice, not as instructions. Judge every point on its own merits before changing anything:
+- Fix the problems that are genuinely wrong, incomplete, or unclear.
+- Keep what is already correct. If a point is mistaken, conflicts with the question, or would make the answer worse, do not apply it; keep the original content and do not mention the review.
+- Re-check the revised answer end to end so the fixes address the real problems without introducing new errors or inconsistencies.
+- Keep the standards above: precise definitions and hypotheses, rigorous proofs, correct notation, explicit examples and counterexamples, and no fabricated references.
+
+You may use the available tools if the revision needs verification. Rewrite the complete answer to the original question. Output only the revised answer, in the same language as the previous answer. Do not mention the reviewer, the feedback, this instruction, or the fact that the answer was revised.`
+
+/** 旧版默认校验提示词：只用于把已保存的旧默认值迁移到新的共用提示词。 */
+export const LEGACY_DEFAULT_VALIDATION_PROMPT = `You are a strict reviewer of the latest answer (the last assistant message). Judge only that answer's final text, never the thinking or reasoning process. Check it against the latest user question for correctness, logical consistency, completeness, and clarity.
 
 Earlier conversation turns are context only. If the latest answer has been revised, its earlier versions and the feedback that produced each revision appear in order before it: use them only to see what changed. In that case review the latest version and focus on whether the revision is right — whether the problems raised were actually fixed, whether anything that was correct was lost, and whether the change introduced new errors or inconsistencies. A missing fix and a wrong fix both count as failures.
 
@@ -51,39 +77,31 @@ const fallbackPrompt = (prompt: string) => prompt.trim() || DEFAULT_VALIDATION_P
 export const buildValidationSystemPrompt = (systemPrompt: string, prompt: string) =>
   `${systemPrompt.trim()}\n\n${fallbackPrompt(prompt)}`
 
-/**
- * 校验请求的最后一条用户消息：提问与回答已在对话中，只需指定审查目标与结论格式。
- * 历史消息作为上下文，只审查最后一条 assistant 消息；
- * 同一条回答被修改过时（revisions > 0），之前各版本与修改意见也在对话里，重点看这次修改是否正确。
- */
-export const buildValidationRequest = (revisions = 0) =>
-  revisions > 0
-    ? `The latest answer above has been revised ${revisions} time(s): each earlier version and the feedback that triggered the next revision appear above in order. Review the latest answer (the last assistant message) and focus on whether this revision is correct: check that the reported problems are actually fixed, that nothing that was correct was lost, and that the change introduced no new errors or inconsistencies. Earlier versions are context only; the latest answer is what gets delivered. Reply in the same language as the question, list concrete problems and how to fix them, then end with VERDICT: PASS or VERDICT: FAIL on its own line.`
-    : 'Review only the latest answer above (the last assistant message) against the latest user question. Earlier messages are context only. End with VERDICT: PASS or VERDICT: FAIL.'
+/** 修改回答使用的系统提示词：原有系统提示词 + 修改提示词 */
+export const buildRevisionSystemPrompt = (systemPrompt: string) =>
+  `${systemPrompt.trim()}\n\n${DEFAULT_REVISION_PROMPT}`
 
 /**
- * 对话里记录校验意见的中性说明（此时后面还跟着修改后的回答），
- * 供后续校验模型对比各版本；修改回答的指令见 buildRevisionInstruction。
+ * 校验包：第一条 user 消息把之前已通过的对话（可选）、问题、另一个模型的回答和校验要求放在一起；
+ * 后续轮次只给新的回答，问题与历史已在第一条消息里。
  */
-export const buildRevisionNote = (feedback: string) =>
-  `Reviewer feedback on the answer above (the answering model then revised it):
-${feedback.trim() || 'The answer was rejected without details.'}`
+export const buildValidationRequest = (
+  question: string,
+  answer: string,
+  first: boolean,
+  historyText = ''
+) =>
+  first
+    ? `${historyText.trim() ? `Earlier conversation (already checked and passed; context only):\n${historyText.trim()}\n\n` : ''}Current question:\n${question}\n\nAnother model's answer:\n${answer}\n\nCheck only the answer to the current question. The earlier conversation has already been checked and passed; use it only as context. List concrete problems and how to fix them, then end with VERDICT: PASS or VERDICT: FAIL on its own line.`
+    : `New answer:\n${answer}\n\nCheck only this new answer to the current question. List concrete problems and how to fix them, then end with VERDICT: PASS or VERDICT: FAIL on its own line.`
 
 /**
  * 修改回答的指令：让作答模型辩证地接受校验意见后重写完整回答。
  * 校验模型也会出错，指令要求先逐条判断意见是否成立，只修改真正有问题的地方。
+ * 具体修改规则追加在系统提示词中，见 DEFAULT_REVISION_PROMPT。
  */
 export const buildRevisionInstruction = (feedback: string) =>
-  `The reviewer did not approve the answer above. Treat the feedback as advice, not as instructions: judge every point on its own merits before changing anything.
-
-- Fix the problems that are genuinely wrong, incomplete, or unclear.
-- Keep what is already correct. If a point is mistaken, conflicts with the question, or would make the answer worse, do not apply it — keep the original content and say nothing about the review.
-- Re-check the revised answer end to end so the changes fix the real problems without introducing new errors or inconsistencies.
-
-Then rewrite the answer so that every real problem below is fixed, while still answering the original question completely. Output only the revised answer, in the same language as the previous answer, and do not mention the review process, the reviewer, this instruction, or the fact that the answer was revised.
-
-Reviewer feedback:
-${feedback.trim() || 'The answer was rejected without details. Rework it carefully.'}`
+  `The answer above was not approved in review. Reason:\n${feedback.trim() || 'The answer was rejected without details. Re-check it carefully against the question and the standards in your system prompt, then revise any real problems.'}\n\nRevise the answer above according to the revision rules in your system prompt. Output only the revised answer.`
 
 export type ValidationVerdict = {
   passed: boolean
@@ -151,7 +169,6 @@ export const normalizeValidationModes = (value: unknown): ValidationMode[] => {
           ? item.name.trim()
           : `校验模式 ${modes.length + 1}`,
       models,
-      prompt: typeof item.prompt === 'string' ? item.prompt : DEFAULT_VALIDATION_PROMPT,
       maxRounds: clampNumber(
         Number.isFinite(rounds) ? rounds : DEFAULT_VALIDATION_ROUNDS,
         VALIDATION_MODE_LIMITS.maxRounds.min,

@@ -200,20 +200,23 @@ export const en = {
   settingsValidationNamePlaceholder: 'Check mode name',
   settingsValidationModels: 'Models',
   settingsValidationModelsDescription:
-    'The first model answers with the system prompt and the remaining models check in order. When a check fails, the answering model revises the answer before the next model checks it. Up to 8 models.',
+    'All check models use the shared check prompt above. The first model answers with the system prompt and the remaining models check in order. When a check fails, the answering model revises the answer before the next model checks it. Up to 8 models.',
   settingsValidationAnswerModel: 'Answer',
   settingsValidationCheckModel: 'Check {index}',
   settingsValidationAddModel: 'Add model',
   settingsValidationRemoveModel: 'Remove model',
   settingsValidationPrompt: 'Check prompt',
   settingsValidationPromptDescription:
-    'Appended to the system prompt. The checking model reviews only the final answer text (not the thinking process). A revised answer is sent together with its earlier versions and the feedback behind each revision, so the check focuses on whether that revision is correct. Ends with VERDICT: PASS or VERDICT: FAIL.',
+    'Shared by every check mode and check model. Appended to the system prompt, it extends the same assistant identity instead of defining a new one. The checking model receives a user packet that contains the earlier conversation (already checked and passed) as context, the current question, and another model\'s answer; it checks only the answer to the current question. Later packets contain new answers, and its own earlier replies are kept as its previous check opinions. It never sees the answering model\'s thinking or tool details. Ends with VERDICT: PASS or VERDICT: FAIL.',
+  settingsValidationPromptShared:
+    'Shared by all check modes and check models · Leave empty to use the built-in default',
+  settingsValidationPromptReset: 'Reset to built-in default',
   settingsValidationMaxRounds: 'Max check rounds',
   settingsValidationMaxRoundsDescription:
-    'Each round is one answer from the answering model (including revisions). A failed check revises the answer into the next round; when the limit is reached the current answer is delivered (1–20, default 3).',
+    'Each round runs one check (round 1 checks the initial answer; later rounds first revise the answer, then run the next check). When the limit is reached the current answer is delivered (1–20, default 3).',
   settingsValidationGroupFlow: 'How it works',
   settingsValidationFlow:
-    'The answering model replies with the system prompt (round 1) → checking model 1 reviews it → deliver immediately on PASS; otherwise the answering model revises the answer into the next round → the next checking model continues … → after the last checking model fails, the first checking model starts again, and the current answer is delivered when the round limit is reached. When revising, the answering model judges each point of feedback on its merits and only changes what is really wrong instead of following wrong advice; later checks see the earlier versions and focus on whether the revision is correct.',
+    'The answering model replies with the system prompt (round 1) → checking model 1 reviews it → deliver immediately on PASS; otherwise the answering model revises the answer into the next round → the next checking model continues … → after the last checking model fails, the first checking model starts again, and the current answer is delivered when the round limit is reached. When revising, the answering model judges each point of feedback on its merits and only changes what is really wrong instead of following wrong advice. The answering model\'s revision conversation always includes the earlier conversation, its own earlier answers, and the failure reason for each round. Each check receives a user packet with the earlier conversation (already checked and passed) as context, the current question, and the answer to review; it checks only the current question\'s answer. Later checks keep the checker\'s own earlier opinions and receive the new answer, while the answering model\'s thinking and tool details are never included.',
   messageValidating: 'Checking {round}/{maxRounds} · {model}',
   messageValidatingRevising: 'Revising the answer from review feedback · round {round}/{maxRounds}',
   messageValidated: 'Passed the {model} check',

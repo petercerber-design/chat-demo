@@ -668,6 +668,21 @@
   padding: 4px 0 12px;
 }
 
+.validationPromptActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.validationPromptHint {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
 @media not all and (min-width: 768px) {
   .validationCard {
     padding: 10px;
