@@ -40,6 +40,8 @@ import styles from './MessageList.module.css'
 
 /** 距底部小于该值时视为在底部，流式内容增长时跟随 */
 const STICKY_THRESHOLD = 40
+/** 跳转后保持对齐的时长：公式 / 图表 / 图片等异步渲染改变上方高度时仍能把目标留在原位 */
+const JUMP_PIN_DURATION = 1500
 const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
 
 /** 快速导航卡片一次展示的最近用户消息数，更早的消息通过悬停滚动查看 */
@@ -79,6 +81,11 @@ export const MessageList = ({
   /** 展开校验过程等场景暂停跟随底部；用户主动回到底部或关闭过程面板后解除 */
   const holdRef = useRef(false)
   const scrollTopRef = useRef(0)
+  /** 目标元素跳转后的对齐校正帧；进行其它滚动操作时取消 */
+  const settleRef = useRef(0)
+  /** 跳转后的临时对齐目标：上方异步内容改变高度时重新对齐（见 scrollToElement） */
+  const pinnedRef = useRef<{ target: HTMLElement; margin: number; timer: number } | null>(null)
+  const sessionIdRef = useRef(session.id)
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
   const messages = getVisibleMessages(session)
   const userMessages = messages.filter(
@@ -117,8 +124,48 @@ export const MessageList = ({
     }
   }, [])
 
+  /** 取消尚未完成的目标对齐校正 */
+  const cancelSettle = useCallback(() => {
+    cancelAnimationFrame(settleRef.current)
+    settleRef.current = 0
+  }, [])
+
+  /** 解除跳转后的临时对齐 */
+  const clearPin = useCallback(() => {
+    const pinned = pinnedRef.current
+    if (pinned) {
+      window.clearTimeout(pinned.timer)
+      pinnedRef.current = null
+    }
+  }, [])
+
+  /** 上方内容高度变化后把跳转目标重新对齐（内容增高 / 变矮都会把目标顶偏） */
+  const alignPinned = useCallback(() => {
+    const pinned = pinnedRef.current
+    const scroller = scrollRef.current
+    // 面板收起后目标已卸载，交给关闭时的滚动逻辑处理
+    if (!pinned || !scroller || !pinned.target.isConnected) {
+      return
+    }
+    const delta =
+      pinned.target.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      pinned.margin
+    if (Math.abs(delta) >= 1) {
+      scroller.scrollTop += delta
+      scrollTopRef.current = scroller.scrollTop
+    }
+  }, [])
+
+  /** 停止跳转后的对齐校正：用户开始滚动、进行其它跳转或切换会话时调用 */
+  const stopTracking = useCallback(() => {
+    cancelSettle()
+    clearPin()
+  }, [cancelSettle, clearPin])
+
   /** 强制回到最新消息并恢复跟随：导航按钮与输入框的「回到底部」共用 */
   const jumpToBottom = useCallback(() => {
+    stopTracking()
     holdRef.current = false
     stickyRef.current = true
     const el = scrollRef.current
@@ -127,7 +174,7 @@ export const MessageList = ({
       scrollTopRef.current = el.scrollTop
     }
     setAtBottom(true)
-  }, [])
+  }, [stopTracking])
 
   /** 展开校验过程时暂停跟随底部，保持当前阅读位置 */
   const holdScroll = useCallback(() => {
@@ -142,50 +189,126 @@ export const MessageList = ({
   }, [])
 
   /** 关闭校验过程后把该回答的底部对齐到滚动区域底部 */
-  const scrollToReplyBottom = useCallback((replyId: string) => {
-    holdRef.current = false
-    const scroller = scrollRef.current
-    if (!scroller) {
-      return
-    }
-    const target = scroller.querySelector<HTMLElement>(
-      `[data-reply-id="${CSS.escape(replyId)}"]`
-    )
-    if (!target) {
-      return
-    }
-    const offset = target.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom
-    // 桌面端输入框吸底在滚动区域内，对齐时让出它的高度
-    const footer = scroller.querySelector<HTMLElement>('[data-message-footer]')
-    const inset = footer?.getBoundingClientRect().height ?? 0
-    scroller.scrollTop += offset + inset
-    scrollTopRef.current = scroller.scrollTop
-    const nearBottom =
-      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICKY_THRESHOLD
-    stickyRef.current = nearBottom
-    setAtBottom(nearBottom)
-  }, [])
+  const scrollToReplyBottom = useCallback(
+    (replyId: string) => {
+      stopTracking()
+      holdRef.current = false
+      const scroller = scrollRef.current
+      if (!scroller) {
+        return
+      }
+      const target = scroller.querySelector<HTMLElement>(
+        `[data-reply-id="${CSS.escape(replyId)}"]`
+      )
+      if (!target) {
+        return
+      }
+      const offset =
+        target.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom
+      // 桌面端输入框吸底在滚动区域内，对齐时让出它的高度
+      const footer = scroller.querySelector<HTMLElement>('[data-message-footer]')
+      const inset = footer?.getBoundingClientRect().height ?? 0
+      scroller.scrollTop += offset + inset
+      scrollTopRef.current = scroller.scrollTop
+      const nearBottom =
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICKY_THRESHOLD
+      stickyRef.current = nearBottom
+      setAtBottom(nearBottom)
+    },
+    [stopTracking]
+  )
 
-  // 切换会话时解除暂停，新会话按自己的滚动位置决定是否跟随。
-  useEffect(() => {
-    holdRef.current = false
-  }, [session.id])
+  /** 把滚动区域内的元素对齐到顶部下方并暂停跟随底部（校验过程步骤跳转） */
+  const scrollToElement = useCallback(
+    (target: HTMLElement, margin = NAV_SCROLL_MARGIN) => {
+      const scroller = scrollRef.current
+      if (!scroller) {
+        return
+      }
+      stopTracking()
+      holdRef.current = true
+      stickyRef.current = false
+      /** 对齐一次，返回对齐前的偏差 */
+      const align = () => {
+        // 目标已卸载（面板收起等）时不再校正
+        if (!target.isConnected) {
+          return 0
+        }
+        const delta =
+          target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - margin
+        if (Math.abs(delta) >= 1) {
+          scroller.scrollTop += delta
+          scrollTopRef.current = scroller.scrollTop
+        }
+        return delta
+      }
+      align()
+      setAtBottom(
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < STICKY_THRESHOLD
+      )
+      /*
+       * 目标上方有惰性排版的长内容（content-visibility: auto）时，跳转后新进入视野的块
+       * 才确定实际高度，会把目标顶离原位；接下来几帧继续对齐，连续稳定后停止。
+       */
+      let attempts = 0
+      let stable = 0
+      const settle = () => {
+        settleRef.current = 0
+        const delta = align()
+        stable = Math.abs(delta) < 1 ? stable + 1 : 0
+        attempts += 1
+        if (stable < 2 && attempts < 8) {
+          settleRef.current = requestAnimationFrame(settle)
+        }
+      }
+      settleRef.current = requestAnimationFrame(settle)
+      // 公式、图表、图片等异步渲染完成时上方高度还会变化；短时间内继续对齐
+      pinnedRef.current = {
+        target,
+        margin,
+        timer: window.setTimeout(() => {
+          pinnedRef.current = null
+        }, JUMP_PIN_DURATION),
+      }
+    },
+    [stopTracking]
+  )
 
-  // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态。
+  /** 消息列表当前的滚动容器：桌面端是外层容器，移动端是内层滚动层 */
+  const getScrollContainer = useCallback(() => scrollRef.current, [])
+
+  // 卸载时取消未完成的对齐校正。
+  useEffect(() => stopTracking, [stopTracking])
+
+  // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态；跳转后的目标保持对齐。
   useLayoutEffect(() => {
     const content = contentRef.current
     const scroll = scrollRef.current
     if (!content || !scroll) {
       return
     }
-    const observer = new ResizeObserver(scrollToBottom)
+    const observer = new ResizeObserver(() => {
+      if (!stickyRef.current) {
+        alignPinned()
+      }
+      scrollToBottom()
+    })
     observer.observe(content)
     observer.observe(scroll)
     return () => observer.disconnect()
-  }, [isMobile, scrollToBottom])
+  }, [isMobile, scrollToBottom, alignPinned])
 
   // 切换版本后将选择器留在原位置，避免回答长短变化导致操作区跳出视口。
   useLayoutEffect(() => {
+    const sessionChanged = sessionIdRef.current !== session.id
+    sessionIdRef.current = session.id
+    if (sessionChanged) {
+      // 上一会话展开的校验过程可能暂停了跟随；切会话时先在布局阶段解除，
+      // 否则下面会按「不跟随」处理，新会话不会回到末尾。
+      stopTracking()
+      holdRef.current = false
+      restoreScrollRef.current = null
+    }
     const anchor = restoreScrollRef.current
     const scroll = scrollRef.current
     if (anchor && scroll) {
@@ -200,7 +323,7 @@ export const MessageList = ({
     }
     stickyRef.current = !holdRef.current
     scrollToBottom()
-  }, [session.id, lastMessageId, scrollToBottom])
+  }, [session.id, lastMessageId, scrollToBottom, stopTracking])
 
   useEffect(closeSearchPanel, [session.id, lastMessageId])
 
@@ -209,12 +332,13 @@ export const MessageList = ({
       if (streaming) {
         return
       }
+      stopTracking()
       restoreScrollRef.current = { messageId, top: anchorTop }
       stickyRef.current = false
       closeSearchPanel()
       selectMessageVersion(session.id, messageId)
     },
-    [session.id, streaming]
+    [session.id, streaming, stopTracking]
   )
 
   // 跨移动端断点时切换滚动层，并保持输入框及当前阅读位置。
@@ -242,6 +366,8 @@ export const MessageList = ({
       setAtBottom(nearBottom)
     }
     const onWheel = (event: WheelEvent) => {
+      // 用户开始滚动后不再校正跳转位置
+      stopTracking()
       // 已在底部仍向下滚动时没有 scroll 事件，这里主动恢复跟随
       if (event.deltaY <= 0 || !holdRef.current) {
         return
@@ -254,30 +380,38 @@ export const MessageList = ({
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('touchstart', stopTracking, { passive: true })
+    el.addEventListener('pointerdown', stopTracking, { passive: true })
     return () => {
       el.removeEventListener('scroll', onScroll)
       el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', stopTracking)
+      el.removeEventListener('pointerdown', stopTracking)
     }
-  }, [isMobile, scrollToBottom])
+  }, [isMobile, scrollToBottom, stopTracking])
 
   // 快速导航：点击标记把对应的用户消息滚到顶部附近。
-  const scrollToMessage = useCallback((messageId: string) => {
-    const scroller = scrollRef.current
-    if (!scroller) {
-      return
-    }
-    const target = scroller.querySelector<HTMLElement>(
-      `[data-message-id="${CSS.escape(messageId)}"]`
-    )
-    if (!target) {
-      return
-    }
-    // 跳转后不再跟随底部，避免流式内容把阅读位置拉回最新消息。
-    stickyRef.current = false
-    scroller.scrollTop +=
-      target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - NAV_SCROLL_MARGIN
-    scrollTopRef.current = scroller.scrollTop
-  }, [])
+  const scrollToMessage = useCallback(
+    (messageId: string) => {
+      const scroller = scrollRef.current
+      if (!scroller) {
+        return
+      }
+      const target = scroller.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(messageId)}"]`
+      )
+      if (!target) {
+        return
+      }
+      stopTracking()
+      // 跳转后不再跟随底部，避免流式内容把阅读位置拉回最新消息。
+      stickyRef.current = false
+      scroller.scrollTop +=
+        target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - NAV_SCROLL_MARGIN
+      scrollTopRef.current = scroller.scrollTop
+    },
+    [stopTracking]
+  )
 
   /** 平移导航窗口；step 为负时查看更早的消息 */
   const shiftNavWindow = useCallback(
@@ -300,6 +434,7 @@ export const MessageList = ({
       if (!scroller) {
         return
       }
+      stopTracking()
       const attribute = scrollTarget.kind === 'reply' ? 'data-reply-id' : 'data-message-id'
       const target = scroller.querySelector<HTMLElement>(
         `[${attribute}="${CSS.escape(scrollTarget.messageId)}"]`
@@ -319,7 +454,7 @@ export const MessageList = ({
       clearScrollTarget()
     })
     return () => cancelAnimationFrame(frame)
-  }, [scrollTarget, session.id])
+  }, [scrollTarget, session.id, stopTracking])
 
   /** 跳到上一条 / 下一条用户提问；没有当前消息时从最新一条开始 */
   const jumpToQuestion = useCallback(
@@ -343,12 +478,13 @@ export const MessageList = ({
     if (!scroller) {
       return
     }
+    stopTracking()
     // 跳转后不再跟随底部，避免流式内容把阅读位置拉回最新消息。
     stickyRef.current = false
     scroller.scrollTop = 0
     scrollTopRef.current = 0
     setAtBottom(scroller.scrollHeight - scroller.clientHeight < STICKY_THRESHOLD)
-  }, [])
+  }, [stopTracking])
 
   // 切换会话或消息数量变化后，重新回到最新的一批标记并收起卡片。
   useEffect(() => {
@@ -428,8 +564,18 @@ export const MessageList = ({
       holdScroll,
       releaseScroll,
       scrollToReplyBottom,
+      scrollToElement,
+      getScrollContainer,
     }),
-    [atBottom, jumpToBottom, holdScroll, releaseScroll, scrollToReplyBottom]
+    [
+      atBottom,
+      jumpToBottom,
+      holdScroll,
+      releaseScroll,
+      scrollToReplyBottom,
+      scrollToElement,
+      getScrollContainer,
+    ]
   )
   return (
     <ScrollToBottomContext.Provider value={scrollToBottom}>
