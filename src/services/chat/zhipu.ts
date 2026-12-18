@@ -45,8 +45,9 @@ const toUserMessage = (user: UserMessage): ZhipuMessage | null => {
  * 一条回答里模型生成的完整思考：按块顺序拼接，不裁剪、不改写。
  * 保留式思考要求 reasoning_content 与模型原始生成序列完全一致，
  * 缺失、裁剪、改写或重排都会降低效果并影响缓存命中。
+ * 校验 / 修改回答的线程里，同一个模型自己此前的回答也按同样方式回传思考。
  */
-const getReplyReasoning = (reply: AssistantMessage) =>
+export const getReplyReasoning = (reply: AssistantMessage) =>
   reply.blocks.map((block) => (block.type === 'thinking' ? block.thinking : '')).join('')
 
 /**

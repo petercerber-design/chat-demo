@@ -154,7 +154,11 @@ export type ValidationTurn = {
   model: ChatModel
   /** answer：作答或修改回答；check：校验模型的评审 */
   kind: 'answer' | 'check'
-  /** 该步骤的思考过程，展示时默认折叠；校验请求不会收到思考内容 */
+  /**
+   * 该步骤的思考过程，展示时默认折叠。
+   * 思考只在同一条线程里回传给生成它的同一个模型（保留式思考，与普通回答一致），
+   * 不会进入别的模型或校验包。
+   */
   thinking: string
   /** 回答正文（answer）或评审意见（check） */
   text: string

@@ -52,7 +52,12 @@ import {
   shouldAutoContinue,
   toRequestMessages,
 } from './reply.js'
-import { appendZhipuToolMessages, createZhipuRequest, toZhipuMessages } from './zhipu.js'
+import {
+  appendZhipuToolMessages,
+  createZhipuRequest,
+  getReplyReasoning,
+  toZhipuMessages,
+} from './zhipu.js'
 import { buildReplyView } from './view.js'
 import {
   buildRevisionInstruction,
@@ -1274,8 +1279,19 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
     signal.addEventListener('abort', onAbort, { once: true })
   })
 
-/** 校验与修改回答只用文本消息 */
-type PlainMessage = { role: 'user' | 'assistant'; content: string }
+/**
+ * 校验与修改回答的纯文本消息：只保留问题、回答正文与校验意见，不含工具细节。
+ * assistant 消息记录生成它的模型与完整思考：回传给同一个模型时按保留式思考把思考原样作为
+ * reasoning_content 传回（与普通回答的历史回答一致），不同模型之间不会带上对方的思考。
+ */
+type PlainMessage = {
+  role: 'user' | 'assistant'
+  content: string
+  /** 生成这条 assistant 消息的模型；只有回传给同一个模型时才回传思考 */
+  model?: ChatModel
+  /** 该条 assistant 消息的完整思考（按块顺序直接拼接），作为 reasoning_content 回传 */
+  reasoning?: string
+}
 
 /**
  * 交给校验模型的提问文本：提问正文 + 附件（有解析文本时一并附上）。
@@ -1288,20 +1304,31 @@ const toValidationQuestion = ({ content, files }: UserMessage) => {
   return [content.trim(), attachments].filter((text) => text !== '').join('\n\n')
 }
 
-/** 历史对话转成纯文本消息：只保留之前轮次的最终回答，不带思考与工具细节 */
+/**
+ * 历史对话转成纯文本消息：只保留之前轮次的最终回答，不带工具细节。
+ * 回答的生成模型与完整思考一并带上：修改回答时回传给同一个模型作为 reasoning_content
+ * （保留式思考与普通回答一致），校验包只取文字，不会把回答模型的思考带进校验请求。
+ */
 const toValidationHistory = (history: Message[]): PlainMessage[] =>
   getContextRounds(history).flatMap(([user, reply]) => {
     const question = toValidationQuestion(user)
     const answer = (buildReplyView(reply, false).answer?.text ?? getReplyText(reply)).trim()
-    return question && answer
-      ? ([
-          { role: 'user', content: question },
-          { role: 'assistant', content: answer },
-        ] as PlainMessage[])
-      : []
+    if (!question || !answer) {
+      return []
+    }
+    const reasoning = getReplyReasoning(reply)
+    return [
+      { role: 'user', content: question },
+      {
+        role: 'assistant',
+        content: answer,
+        ...(reply.model ? { model: reply.model } : {}),
+        ...(reasoning ? { reasoning } : {}),
+      },
+    ] as PlainMessage[]
   })
 
-/** 把纯文本对话转成各服务商的请求消息：校验与修改都不回传思考与工具细节 */
+/** 把纯文本对话转成 DeepSeek 请求消息：校验与修改都不回传思考与工具细节 */
 const toDeepseekTranscript = (transcript: PlainMessage[]): MessageParam[] =>
   transcript.map((message): MessageParam =>
     message.role === 'assistant'
@@ -1309,14 +1336,31 @@ const toDeepseekTranscript = (transcript: PlainMessage[]): MessageParam[] =>
       : { role: 'user', content: message.content }
   )
 
-const toZhipuTranscript = (transcript: PlainMessage[]): ZhipuMessage[] =>
-  transcript.map((message) => ({ role: message.role, content: message.content }))
+/**
+ * 把纯文本对话转成智谱请求消息：与普通回答的保留式思考一致，
+ * 同一个模型自己此前的 assistant 消息带上完整思考（reasoning_content）；
+ * 其他模型的回答与校验意见没有可回传的思考，不带 reasoning_content。
+ */
+const toZhipuTranscript = (transcript: PlainMessage[], model: ChatModel): ZhipuMessage[] =>
+  transcript.map((message): ZhipuMessage => {
+    if (message.role === 'user') {
+      return { role: 'user', content: message.content }
+    }
+    const reasoning = message.model === model ? message.reasoning : undefined
+    return {
+      role: 'assistant',
+      content: message.content,
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
+    }
+  })
 
 type ValidationTurnResult = {
   /** 最终正文 */
   text: string
   /** 思考过程（多个思考块拼接），只用于展示，不进入校验请求 */
   thinking: string
+  /** 完整、未修改的思考（按块顺序直接拼接），按保留式思考原样回传为 reasoning_content */
+  reasoning: string
   /** 该步骤的累计用量：工具往返每轮都是一次请求，按轮累加 */
   usage?: MessageUsage
 }
@@ -1404,7 +1448,7 @@ const streamValidationTurn = async ({
       const events =
         provider === 'zhipu'
           ? (() => {
-              const messages = toZhipuTranscript(transcript)
+              const messages = toZhipuTranscript(transcript, model)
               // 续写时重发工具往返，并把已生成的正文 / 思考作为 assistant 前缀
               appendZhipuToolMessages(messages, reply.blocks, continuations > 0)
               if (finalContinue) {
@@ -1451,13 +1495,21 @@ const streamValidationTurn = async ({
               )
             })()
       const blockIndexes = new Map<number, number>()
+      /**
+       * 正文只取最后一个工具块之后的文本：工具调用前的说明文字不作为正文，
+       * 与普通回答一致（普通回答里它只是步骤说明，不是正文）。
+       */
+      const publishText = () => {
+        const text = getReplyAnswerText(reply.blocks)
+        if (text !== streamedText) {
+          streamedText = text
+          onText?.(streamedText)
+        }
+      }
       for await (const event of events) {
         reply = applyEvent(reply, event, Date.now(), blockIndexes)
         if (event.type === 'content_block_start' && event.content_block.type === 'text') {
-          if (event.content_block.text) {
-            streamedText += event.content_block.text
-            onText?.(streamedText)
-          }
+          publishText()
         } else if (
           event.type === 'content_block_start' &&
           event.content_block.type === 'thinking' &&
@@ -1465,10 +1517,15 @@ const streamValidationTurn = async ({
         ) {
           streamedThinking += event.content_block.thinking
           onThinking?.(streamedThinking)
+        } else if (
+          event.type === 'content_block_start' &&
+          event.content_block.type === 'tool_use'
+        ) {
+          // 工具调用块到达：此前的说明文字不再属于正文
+          publishText()
         } else if (event.type === 'content_block_delta') {
           if (event.delta.type === 'text_delta') {
-            streamedText += event.delta.text
-            onText?.(streamedText)
+            publishText()
           } else if (event.delta.type === 'thinking_delta') {
             streamedThinking += event.delta.thinking
             onThinking?.(streamedThinking)
@@ -1524,13 +1581,16 @@ const streamValidationTurn = async ({
       .flatMap((block) => (block.type === 'thinking' ? [block.thinking] : []))
       .join('\n\n')
       .trim(),
+    // 保留式思考要求原样回传：与普通回答一样按块顺序直接拼接，不做插入或裁剪
+    reasoning: getReplyReasoning(reply),
     usage: turnUsage,
   }
 }
 
 /**
  * 校验模式：第一个模型作答，其余模型依次校验。
- * - 校验前只保留问答正文，思考过程不进入校验请求；
+ * - 校验前只保留问答正文，回答模型的思考与工具细节不进入校验请求；
+ * - 每个模型各一条线程：同一模型自己此前的回答回传完整思考（保留式思考与普通回答一致）；
  * - 校验通过直接结束；不通过时由作答模型按意见修改，再交给下一个校验模型；
  * - 最后一个校验模型仍不通过时回到作答模型重新作答，最多执行「最大校验轮数」轮。
  */
@@ -1575,18 +1635,37 @@ const runValidation = async ({
     .join('\n\n')
   /**
    * 回答模型的对话：历史对话 → 问题 → 回答1 → 不通过原因 → 回答2 → …
-   * 每条不通过原因就是当轮修改指令，按原样保留，后续轮次能看到完整的修改历史。
+   * 每条不通过原因就是当轮修改指令，按原样保留，后续轮次能看到完整的修改历史；
+   * 回答都是作答模型自己生成的，回传时带上完整思考（与普通回答一致）。
    */
+  const answerReasoning = getReplyReasoning(reply)
   const answerMessages: PlainMessage[] = [
     ...historyMessages,
     { role: 'user', content: questionText },
-    { role: 'assistant', content: answer },
+    {
+      role: 'assistant',
+      content: answer,
+      model: answerer,
+      ...(answerReasoning ? { reasoning: answerReasoning } : {}),
+    },
   ]
   /**
-   * 校验模型的对话：user 校验包（历史 + 问题 + 另一个模型的回答）→ assistant 校验意见 → user 新回答 → …
-   * 历史与问题只在第一条校验包里出现；后续轮次只给新的回答。
+   * 校验模型的对话，每个校验模型各一条线程：
+   * user 校验包（历史 + 问题 + 另一个模型的回答）→ assistant 校验意见 → user 新回答 → …
+   * 历史与问题只在它自己的第一条校验包里出现；后续轮次只给新的回答。
+   * 线程里只有该模型自己的输出，它的历史意见连同完整思考作为 reasoning_content 回传，
+   * 不同校验模型之间不混用对方的意见与思考。
    */
-  const checkMessages: PlainMessage[] = []
+  const checkThreads = new Map<ChatModel, PlainMessage[]>()
+  const getCheckThread = (model: ChatModel) => {
+    const thread = checkThreads.get(model)
+    if (thread) {
+      return thread
+    }
+    const created: PlainMessage[] = []
+    checkThreads.set(model, created)
+    return created
+  }
   /** 所有失败的校验意见，供最后一个校验模型失败时合并最近几条 */
   const failedFeedbacks: string[] = []
   const system = buildValidationSystemPrompt(config.systemPrompt, config.validationPrompt)
@@ -1594,7 +1673,7 @@ const runValidation = async ({
     Math.max(mode.maxRounds, VALIDATION_MODE_LIMITS.maxRounds.min),
     VALIDATION_MODE_LIMITS.maxRounds.max
   )
-  // 记录每一步的完整输出供界面展示；思考只在展示时折叠，不会进入后续校验请求
+  // 记录每一步的完整输出供界面展示；思考只在展示时折叠，只在同一条线程里回传给同一个模型
   const turns: ValidationTurn[] = [
     {
       round: 1,
@@ -1761,7 +1840,12 @@ const runValidation = async ({
     if (result.text) {
       answerMessages.push(
         { role: 'user', content: instruction },
-        { role: 'assistant', content: next }
+        {
+          role: 'assistant',
+          content: next,
+          model: answerer,
+          ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+        }
       )
     }
     const turn = turns[index]
@@ -1780,18 +1864,14 @@ const runValidation = async ({
       const validator = validators[validatorIndex]
       throwIfAborted(signal)
       mark({ round, maxRounds, model: validator, passed: false })
-      const packet = buildValidationRequest(
-        questionText,
-        answer,
-        checkMessages.length === 0,
-        historyText
-      )
+      const thread = getCheckThread(validator)
+      const packet = buildValidationRequest(questionText, answer, thread.length === 0, historyText)
       const { result, index } = await runTurn(
         { round, model: validator, kind: 'check', thinking: '', text: '' },
         {
           model: validator,
           system,
-          transcript: [...checkMessages, { role: 'user', content: packet }],
+          transcript: [...thread, { role: 'user', content: packet }],
           updateAnswer: false,
         }
       )
@@ -1814,10 +1894,15 @@ const runValidation = async ({
           Date.now()
         )
       }
-      // 保留本轮校验包与校验意见，下一轮校验能看到自己的历史意见
-      checkMessages.push(
+      // 保留本轮校验包与校验意见（连同该模型自己的完整思考），下次轮到它时能看到自己的历史意见
+      thread.push(
         { role: 'user', content: packet },
-        { role: 'assistant', content: result.text.trim() || 'VERDICT: FAIL' }
+        {
+          role: 'assistant',
+          content: result.text.trim() || 'VERDICT: FAIL',
+          model: validator,
+          ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+        }
       )
       failedFeedbacks.push(verdict.feedback)
       // 已达到轮数上限：不再修改回答，输出当前回答
