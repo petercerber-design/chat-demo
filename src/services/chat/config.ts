@@ -28,13 +28,13 @@ export type ModelConfig = {
    * 默认取模型自身的最大输出，见 DEFAULT_MAX_TOKENS。
    */
   maxTokens: Record<ChatModel, number>
-  /** 智谱 GLM 模型的采样温度（0–1，默认 0.2）；DeepSeek 请求不使用 */
+  /** 采样温度（0–1，默认 0.2）：智谱 GLM 与百炼非思考模式使用；DeepSeek 与百炼思考模式不使用 */
   temperature: number
   /** 输出被截断时自动续写（相当于自动点击「继续生成」），默认开启；续写次数按完成度自动决定 */
   autoContinue: boolean
   /** 智谱异步文件解析使用的服务：prime 高精度、expert 面向 PDF、lite 免费（默认） */
   zhipuParseTool: ZhipuParseTool
-  /** 推理程度：DeepSeek 的 output_config.effort 与智谱的 reasoning_effort 共用 */
+  /** 推理程度：DeepSeek 的 output_config.effort、百炼的 output_config.effort（max→xhigh）与智谱的 reasoning_effort 共用 */
   reasoningEffort: ReasoningEffort
   /** DeepSeek Search API 每次搜索返回的结果条数（1–50） */
   searchCount: number
@@ -134,7 +134,10 @@ Verify that all assumptions are stated, notation is consistent, edge cases are c
 Respond in the same language as the asked question unless they request otherwise. Use LaTeX for mathematics.`
 /** 各模型的默认输出上限：取模型自身的最大输出 */
 export const DEFAULT_MAX_TOKENS: Record<ChatModel, number> = Object.fromEntries(
-  (Object.keys(MODEL_INFO) as ChatModel[]).map((model) => [model, MODEL_INFO[model].maxOutputTokens])
+  (Object.keys(MODEL_INFO) as ChatModel[]).map((model) => [
+    model,
+    MODEL_INFO[model].maxOutputTokens,
+  ])
 ) as Record<ChatModel, number>
 
 export const DEFAULT_MODEL_CONFIG: ModelConfig = {
@@ -205,7 +208,13 @@ const readSavedDefaults = (): Partial<ModelConfig> => {
  * 保存的默认设置里若仍是旧版内置校验提示词，改用当前内置默认提示词。
  */
 export const getDefaultConfig = (): ModelConfig => {
-  const config: ModelConfig = { ...DEFAULT_MODEL_CONFIG, ...readSavedDefaults() }
+  const saved = readSavedDefaults()
+  // 输出上限按模型合并：旧版本保存的默认设置没有新接入模型的键，缺失的回落到内置默认值
+  const config: ModelConfig = {
+    ...DEFAULT_MODEL_CONFIG,
+    ...saved,
+    maxTokens: { ...DEFAULT_MODEL_CONFIG.maxTokens, ...(saved.maxTokens ?? {}) },
+  }
   return isOutdatedDefaultValidationPrompt(config.validationPrompt)
     ? { ...config, validationPrompt: DEFAULT_VALIDATION_PROMPT }
     : config
@@ -301,8 +310,7 @@ const initialSafetyCheckLevel = (): SafetyCheckLevel =>
   (read(KEYS.safetyCheckLevel) ?? getDefaultConfig().safetyCheckLevel) === 'high' ? 'high' : 'low'
 
 /** 系统提示词未保存过时使用默认设置；空串仍然保留，交给 getModelConfig 回落 */
-const initialSystemPrompt = (): string =>
-  read(KEYS.systemPrompt) ?? getDefaultConfig().systemPrompt
+const initialSystemPrompt = (): string => read(KEYS.systemPrompt) ?? getDefaultConfig().systemPrompt
 
 /**
  * 校验提示词：所有校验模式共用。

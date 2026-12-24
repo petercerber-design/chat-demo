@@ -133,8 +133,8 @@ export const prepareDraftMessage = (
     if (task?.status !== 'done' || task.provider !== provider) {
       return null
     }
-    // 智谱以解析文本为准，DeepSeek 以 Files API 的 file_id 为准
-    if (provider === 'zhipu' ? task.text === undefined : !task.serverId) {
+    // DeepSeek 以 Files API 的 file_id 为准；智谱与百炼以解析文本为准（图片 / PDF 为按服务商预处理的标记）
+    if (provider === 'deepseek' ? !task.serverId : task.text === undefined) {
       return null
     }
     files.push({

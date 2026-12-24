@@ -1,10 +1,18 @@
 import { useState } from 'react'
 import { ApiError, verifyApiKey } from '../../services/api/client.js'
+import { verifyBailianApiKey } from '../../services/api/bailian.js'
 import { verifyZhipuApiKey } from '../../services/api/zhipu.js'
 import { classifyApiError } from '../../services/api/errors.js'
 import { setApiKey } from '../../services/settings.js'
 import type { ModelProvider } from '../../services/chat/models.js'
 import { useTranslate } from '../../i18n/index.js'
+
+/** 各服务商的 API Key 校验接口 */
+const VERIFY: Record<ModelProvider, (apiKey: string) => Promise<void>> = {
+  deepseek: (apiKey) => verifyApiKey(apiKey),
+  zhipu: (apiKey) => verifyZhipuApiKey(apiKey),
+  bailian: (apiKey) => verifyBailianApiKey(apiKey),
+}
 
 /** 输入 API Key 后先调用服务商的校验接口，通过才保存 */
 export const useApiKeyForm = (provider: ModelProvider, onSaved?: () => void) => {
@@ -37,7 +45,7 @@ export const useApiKeyForm = (provider: ModelProvider, onSaved?: () => void) => 
     setVerifying(true)
     setFailure(null)
     try {
-      await (provider === 'zhipu' ? verifyZhipuApiKey(apiKey) : verifyApiKey(apiKey))
+      await VERIFY[provider](apiKey)
       setApiKey(provider, apiKey)
       setValue('')
       onSaved?.()

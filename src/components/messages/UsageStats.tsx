@@ -23,8 +23,18 @@ export const UsageStats = ({ message }: { message: AssistantMessage }) => {
   if (!summary) {
     return null
   }
-  const { totals, lastRequest, validation, answerCost, validationCost, cost, steps, context } =
-    summary
+  const {
+    totals,
+    lastRequest,
+    validation,
+    answerCost,
+    validationCost,
+    cost,
+    steps,
+    context,
+    pdfPages,
+    pdfCost,
+  } = summary
   // 有工具往返 / 自动续写时，累计用量与最近一次请求不同；有校验时也单独列出回答费用便于对照
   const showAnswerTotal = totals.total > lastRequest.total || steps.length > 0
   const detail = (
@@ -76,6 +86,9 @@ export const UsageStats = ({ message }: { message: AssistantMessage }) => {
             ))}
           </div>
         </>
+      ) : null}
+      {pdfPages > 0 ? (
+        <div>{t('messageTokensPdfParse', { pages: pdfPages, cost: formatCost(pdfCost) })}</div>
       ) : null}
       <div>{t('messageTokensCost', { cost: formatCost(cost) })}</div>
     </div>

@@ -154,12 +154,18 @@ export const useAnchoredPosition = <T extends HTMLElement, F extends HTMLElement
     const available = Math.max(0, resolved === 'top' ? spaceAbove : spaceBelow)
     // 内容比可用空间小时按内容收口，避免浮层留出多余空白
     const height = Math.max(40, Math.min(maxHeight, available, floating.scrollHeight + 2))
+    const { width } = floating.getBoundingClientRect()
+    // 右侧对齐沿用贴右边缘的定位；其余对齐方式按 align / alignOffset 计算左侧位置
+    const horizontal =
+      align === 'end'
+        ? { right: Math.max(VIEWPORT_PADDING, window.innerWidth - rect.right) }
+        : { left: alignLeft(rect, width, align, alignOffset) }
     applyPosition({
       top:
         resolved === 'top'
           ? Math.max(VIEWPORT_PADDING, rect.top - offset - height)
           : rect.bottom + offset,
-      right: Math.max(VIEWPORT_PADDING, window.innerWidth - rect.right),
+      ...horizontal,
       maxHeight: height,
     })
   }, [align, alignOffset, applyPosition, floatingRef, getAnchor, maxHeight, minSpace, offset, side])

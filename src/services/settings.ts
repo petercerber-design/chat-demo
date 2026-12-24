@@ -8,12 +8,14 @@ export type Locale = 'zh-CN' | 'en-US'
 /** 主题偏好；默认跟随系统 */
 export type ThemePreference = 'light' | 'dark' | 'system'
 
-/** 本机设置，存 localStorage：两家服务商的 API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
+/** 本机设置，存 localStorage：三家服务商的 API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
 type Settings = {
   /** DeepSeek API Key，语音功能也使用它 */
   apiKey: string | null
   /** 智谱 API Key */
   zhipuApiKey: string | null
+  /** 百炼（阿里云）API Key：需为华北2（北京）地域创建 */
+  bailianApiKey: string | null
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -26,6 +28,7 @@ type Settings = {
 const KEYS = {
   apiKey: 'chat-demo:api-key',
   zhipuApiKey: 'chat-demo:zhipu-api-key',
+  bailianApiKey: 'chat-demo:bailian-api-key',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -95,6 +98,7 @@ const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide'
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
   zhipuApiKey: read(KEYS.zhipuApiKey),
+  bailianApiKey: read(KEYS.bailianApiKey),
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -127,14 +131,27 @@ export const setTtsVoice = (ttsVoice: TtsVoice) => {
 
 /** 按服务商读取 API Key；语音等 DeepSeek 专有能力固定使用 DeepSeek Key。 */
 export const getProviderApiKey = (
-  state: Pick<Settings, 'apiKey' | 'zhipuApiKey'>,
+  state: Pick<Settings, 'apiKey' | 'zhipuApiKey' | 'bailianApiKey'>,
   provider: ModelProvider
-): string | null => (provider === 'zhipu' ? state.zhipuApiKey : state.apiKey)
+): string | null => {
+  if (provider === 'zhipu') {
+    return state.zhipuApiKey
+  }
+  if (provider === 'bailian') {
+    return state.bailianApiKey
+  }
+  return state.apiKey
+}
 
 export const setApiKey = (provider: ModelProvider, apiKey: string | null) => {
   if (provider === 'zhipu') {
     write(KEYS.zhipuApiKey, apiKey)
     useSettings.setState({ zhipuApiKey: apiKey })
+    return
+  }
+  if (provider === 'bailian') {
+    write(KEYS.bailianApiKey, apiKey)
+    useSettings.setState({ bailianApiKey: apiKey })
     return
   }
   write(KEYS.apiKey, apiKey)

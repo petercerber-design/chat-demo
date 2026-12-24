@@ -146,7 +146,11 @@ export const applyEvent = (
       }
       blockIndexes.delete(event.index)
       return updateBlock(next, index, (block) => {
-        if (block.type === 'thinking' && block.startedAt !== undefined && block.endedAt === undefined) {
+        if (
+          block.type === 'thinking' &&
+          block.startedAt !== undefined &&
+          block.endedAt === undefined
+        ) {
           return { ...block, endedAt: now }
         }
         if (block.type === 'tool_use' && block.partialJson !== undefined) {
@@ -168,6 +172,8 @@ export const applyEvent = (
         stopReason: event.delta.stop_reason,
         stopDetails: event.delta.stop_details,
         usage: event.usage ?? next.usage,
+        // 百炼 PDF 解析页数：每次请求结束累加（工具往返与续写各自计一次）
+        ...(event.pdfPages ? { pdfPages: (next.pdfPages ?? 0) + event.pdfPages } : {}),
       }
     default:
       return next
@@ -242,8 +248,7 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
     return false
   }
   return (
-    reply.status === 'stopped' ||
-    (reply.status === 'done' && reply.stopReason === 'max_tokens')
+    reply.status === 'stopped' || (reply.status === 'done' && reply.stopReason === 'max_tokens')
   )
 }
 
@@ -254,7 +259,8 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
  */
 export const getReplyAnswerText = (blocks: ReplyBlock[]) => {
   const lastTool = blocks.reduce(
-    (last, block, index) => (block.type === 'tool_use' || block.type === 'tool_result' ? index : last),
+    (last, block, index) =>
+      block.type === 'tool_use' || block.type === 'tool_result' ? index : last,
     -1
   )
   return blocks
@@ -569,13 +575,13 @@ export const toRequestMessages = (
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
   latestReminder?: string,
-  curModel?:string
+  curModel?: string
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
   const appendReminder = (reminder: string | undefined) => {
     // 仅在当前分支首次出现或内容变化时插入快照；缺少快照的消息保持原有内容。
-    if (curModel == "deepseek-flash"&& reminder && reminder !== previousReminder) {
+    if (curModel == 'deepseek-flash' && reminder && reminder !== previousReminder) {
       messages.push({ role: 'latest_reminder', content: reminder })
       previousReminder = reminder
     }

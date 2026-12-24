@@ -24,6 +24,9 @@ import type { AssistantMessage, Message } from './types.js'
 /** DeepSeek 官方按美元计价，统一按该汇率折算成人民币展示（近似值，仅用于估算） */
 export const USD_TO_CNY = 7.2
 
+/** 百炼 PDF 文档解析费（元/页，华北2·北京）：解析出的文字与图片另按输入 Token 计费 */
+export const PDF_PARSE_PER_PAGE_CNY = 0.02
+
 /** 模型上下文窗口与单次输出上限（tokens） */
 export type ModelLimits = {
   /** 上下文窗口：输入与输出合计的最大长度 */
@@ -49,6 +52,8 @@ export type ModelInfo = ModelLimits & {
    * 判断阈值取 24K，略低于实测值，避免输出停在 2.4 万余 tokens 时漏判。
    */
   earlyStopOutputTokens?: number
+  /** 百炼（阿里云）：思考模式下的单次输出上限（含思考 + 回答）；未设置表示与非思考相同 */
+  maxThinkingOutputTokens?: number
 }
 
 /** 1M / 384K / 128K 等上限按 1024 进制换算，与智谱请求里的 max_tokens 上限保持一致 */
@@ -110,6 +115,41 @@ export const MODEL_INFO: Record<ChatModel, ModelInfo> = {
     cachedInputPerMillion: 0.57,
     outputPerMillion: 7,
     earlyStopOutputTokens: 24_000,
+  },
+  /**
+   * 百炼（阿里云）华北2（北京）价格，按官方文档录入：
+   * - qwen4-max：输入 ¥10、输出 ¥30；缓存命中按上下文缓存文档的「通常为输入单价 10%」计 ¥1；
+   *   思考模式最大输出 262,144（含思考 + 回答）。
+   * - qwen3.8-max：输入 ¥12、输出 ¥36、缓存命中 ¥1.5。
+   * - qwen3.8-flash：输入 ¥0.8、输出 ¥2.7、缓存命中 ¥0.1。
+   * 三个模型上下文均为 1,000,000（按文档原始数值，不用 1024 进制换算），非思考最大输出 131,072。
+   */
+  'qwen4-max': {
+    contextWindow: 1_000_000,
+    maxOutputTokens: 131_072,
+    maxThinkingOutputTokens: 262_144,
+    priceCurrency: 'CNY',
+    inputPerMillion: 10,
+    cachedInputPerMillion: 1,
+    outputPerMillion: 30,
+  },
+  'qwen3.8-max': {
+    contextWindow: 1_000_000,
+    maxOutputTokens: 131_072,
+    maxThinkingOutputTokens: 131_072,
+    priceCurrency: 'CNY',
+    inputPerMillion: 12,
+    cachedInputPerMillion: 1.5,
+    outputPerMillion: 36,
+  },
+  'qwen3.8-flash': {
+    contextWindow: 1_000_000,
+    maxOutputTokens: 131_072,
+    maxThinkingOutputTokens: 131_072,
+    priceCurrency: 'CNY',
+    inputPerMillion: 0.8,
+    cachedInputPerMillion: 0.1,
+    outputPerMillion: 2.7,
   },
 }
 
@@ -251,12 +291,15 @@ export const formatTokens = (value: number): string => {
   return String(Math.round(value))
 }
 
-/** 上下文 / 输出上限按 1024 进制显示（128K、384K、1M），与服务商文档的写法一致 */
+/**
+ * 上下文 / 输出上限按 1024 进制显示（128K、384K、1M），与服务商文档的写法一致；
+ * 百炼的 1M 上下文按文档原值为 1,000,000（略小于 1024 进制的 M），同样按 M 显示。
+ */
 export const formatTokenLimit = (value: number): string => {
   if (!Number.isFinite(value) || value <= 0) {
     return '0'
   }
-  if (value >= M) {
+  if (value >= 1_000_000) {
     return `${trimDecimal(value / M)}M`
   }
   if (value >= K) {
@@ -325,7 +368,11 @@ export type ReplyUsageSummary = {
   answerCost: number
   /** 校验模式各步骤的估算费用（人民币） */
   validationCost: number
-  /** 合计费用（人民币，回答 + 校验） */
+  /** 本条回答累计的百炼 PDF 解析页数（每次请求之和） */
+  pdfPages: number
+  /** PDF 文档解析费（人民币，页数 × 0.02 元/页） */
+  pdfCost: number
+  /** 合计费用（人民币，回答 + 校验 + PDF 解析） */
   cost: number
   /** 校验模式各步骤明细，按执行顺序排列 */
   steps: ValidationStepUsage[]
@@ -356,20 +403,24 @@ export const summarizeReplyUsage = (
     validationCost += cost
     steps.push({ round: turn.round, kind: turn.kind, model: turn.model, totals, cost })
   }
-  if (!answerUsage && steps.length === 0) {
+  const pdfPages = reply.pdfPages ?? 0
+  if (!answerUsage && steps.length === 0 && pdfPages === 0) {
     return null
   }
   const model = reply.model ?? DEFAULT_MODEL
   const totals = getUsageTotals(answerUsage)
   const lastRequest = getUsageTotals(lastUsage)
   const answerCost = estimateUsageCost(model, answerUsage, at)?.total ?? 0
+  const pdfCost = pdfPages * PDF_PARSE_PER_PAGE_CNY
   return {
     totals,
     lastRequest,
     validation,
     answerCost,
     validationCost,
-    cost: answerCost + validationCost,
+    pdfPages,
+    pdfCost,
+    cost: answerCost + validationCost + pdfCost,
     steps,
     context: lastUsage
       ? {
@@ -391,6 +442,10 @@ export type UsageSummary = {
   answerCost: number
   /** 校验模式的估算费用（人民币） */
   validationCost: number
+  /** 会话累计的百炼 PDF 解析页数 */
+  pdfPages: number
+  /** PDF 文档解析费（人民币） */
+  pdfCost: number
   /** 合计费用（人民币） */
   cost: number
   /** 最近一条有回答用量的回复：当前的上下文占用与对应的模型规格 */
@@ -399,13 +454,16 @@ export type UsageSummary = {
 
 /**
  * 会话或消息列表的 token 统计：按回答累加用量，取最后一条回答的上下文占用。
- * 校验模式各步骤的用量单独累计到 validation / validationCost，同样计入合计费用。
+ * 校验模式各步骤的用量单独累计到 validation / validationCost，同样计入合计费用；
+ * PDF 解析费按解析页数累计，也计入合计费用。
  */
 export const summarizeUsage = (messages: Message[], at = Date.now()): UsageSummary | null => {
   let totals: UsageTotals = EMPTY_TOTALS
   let validation: UsageTotals = EMPTY_TOTALS
   let answerCost = 0
   let validationCost = 0
+  let pdfPages = 0
+  let pdfCost = 0
   let context: UsageSummary['context'] = null
   let found = false
   for (const message of messages) {
@@ -421,6 +479,8 @@ export const summarizeUsage = (messages: Message[], at = Date.now()): UsageSumma
     validation = addTotals(validation, summary.validation)
     answerCost += summary.answerCost
     validationCost += summary.validationCost
+    pdfPages += summary.pdfPages
+    pdfCost += summary.pdfCost
     context = summary.context ?? context
   }
   if (!found) {
@@ -431,7 +491,9 @@ export const summarizeUsage = (messages: Message[], at = Date.now()): UsageSumma
     validation,
     answerCost,
     validationCost,
-    cost: answerCost + validationCost,
+    pdfPages,
+    pdfCost,
+    cost: answerCost + validationCost + pdfCost,
     context,
   }
 }

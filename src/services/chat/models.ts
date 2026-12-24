@@ -1,8 +1,8 @@
 import type { ChatModel } from '../api/types.js'
-import { isZhipuModel, ZHIPU_MODEL } from '../api/types.js'
+import { isBailianModel, isZhipuModel, ZHIPU_MODEL } from '../api/types.js'
 
-/** 模型服务商：DeepSeek 与智谱（OpenAI 兼容接口）。 */
-export type ModelProvider = 'deepseek' | 'zhipu'
+/** 模型服务商：DeepSeek 与百炼（Anthropic 兼容接口）、智谱（OpenAI 兼容接口）。 */
+export type ModelProvider = 'deepseek' | 'zhipu' | 'bailian'
 
 /** 没有记录模型的旧会话按 DeepSeek V4 Pro 处理。 */
 export const DEFAULT_MODEL: ChatModel = 'deepseek-v4-pro'
@@ -17,6 +17,7 @@ export type ModelOption = {
 /**
  * 可选模型及所属服务商，顺序即模型切换菜单的顺序。
  * 智谱接入 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash；GLM-5.3-FlashX 已下线，旧会话仍按原模型继续请求。
+ * 百炼接入 Qwen4-Max / Qwen3.8-Max / Qwen3.8-Flash（华北2·北京，Anthropic 兼容接口）。
  */
 export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-flash' },
@@ -24,6 +25,9 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'zhipu', providerName: '智谱', model: ZHIPU_MODEL },
   { provider: 'zhipu', providerName: '智谱', model: 'glm-5.3' },
   { provider: 'zhipu', providerName: '智谱', model: 'glm-5.3-flash' },
+  { provider: 'bailian', providerName: '百炼', model: 'qwen4-max' },
+  { provider: 'bailian', providerName: '百炼', model: 'qwen3.8-max' },
+  { provider: 'bailian', providerName: '百炼', model: 'qwen3.8-flash' },
 ]
 
 const CHAT_MODELS: readonly string[] = MODEL_OPTIONS.map((option) => option.model)
@@ -31,6 +35,7 @@ const CHAT_MODELS: readonly string[] = MODEL_OPTIONS.map((option) => option.mode
 export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = {
   deepseek: 'DeepSeek',
   zhipu: '智谱',
+  bailian: '百炼',
 }
 
 export const isChatModel = (value: unknown): value is ChatModel =>
@@ -42,7 +47,7 @@ export const isChatModel = (value: unknown): value is ChatModel =>
  */
 export const providerOf = (model: ChatModel): ModelProvider =>
   MODEL_OPTIONS.find((option) => option.model === model)?.provider ??
-  (isZhipuModel(model) ? 'zhipu' : DEFAULT_MODEL_PROVIDER)
+  (isZhipuModel(model) ? 'zhipu' : isBailianModel(model) ? 'bailian' : DEFAULT_MODEL_PROVIDER)
 
 /** 旧会话缺省按 DeepSeek V4 Pro 处理。 */
 export const getSessionModel = (session: { model?: ChatModel }): ChatModel =>
@@ -53,5 +58,4 @@ export const getSessionProvider = (session: {
   model?: ChatModel
 }): ModelProvider => session.provider ?? providerOf(getSessionModel(session))
 
-export const getProviderName = (provider: ModelProvider): string =>
-  MODEL_PROVIDER_NAMES[provider]
+export const getProviderName = (provider: ModelProvider): string => MODEL_PROVIDER_NAMES[provider]

@@ -39,7 +39,6 @@ export const en = {
   messageSearchSummary: '1 web page',
   messageSearchSummaries: '{count} web pages',
   tokenStatsLabel: 'Token usage',
-  modelContextBadge: '{limit} context',
   messageTokensChip: 'Context {tokens} / {limit} ({percent})',
   messageTokensInput: 'Input {tokens} (cached {cached})',
   messageTokensOutput: 'Output {tokens}',
@@ -60,6 +59,8 @@ export const en = {
   messageTokensValidation: 'Checks {tokens} tokens · {cost}',
   sessionTokensValidation: 'Checks {tokens} tokens · {cost}',
   messageTokensAnswer: 'Answer total {tokens} tokens · {cost}',
+  messageTokensPdfParse: 'PDF parsing {pages} pages · {cost}',
+  sessionTokensPdfParse: 'PDF parsing {pages} pages · {cost}',
   validationStepUsage: '{round} · {kind} · {model} · {tokens} tokens · {cost}',
   messageVersions: 'Message versions',
   previousVersion: 'Previous version',
@@ -100,8 +101,7 @@ export const en = {
   toolFindIntro: 'Find keyword',
   toolFindFailTooltip: 'No related content found',
   readingLink: 'Reading',
-  searchMissingApiKey:
-    'A DeepSeek API Key is required to call the search / fetch APIs',
+  searchMissingApiKey: 'A DeepSeek API Key is required to call the search / fetch APIs',
   commonNetworkErrorToast: 'Network Error. Please check your network status.',
   replyInvalidApiKey:
     'The API Key is invalid or has been deleted. Please replace it and try again.',
@@ -215,7 +215,7 @@ export const en = {
   settingsValidationReasoningEffort: 'Reasoning effort',
   settingsValidationPrompt: 'Check prompt',
   settingsValidationPromptDescription:
-    'Shared by every check mode and check model. Appended to the system prompt, it extends the same assistant identity instead of defining a new one. The checking model receives a user packet that contains the earlier conversation (already checked and passed) as context, the current question, and another model\'s answer; it checks only the answer to the current question. Later packets contain new answers, and its own earlier replies are kept as its previous check opinions. It never sees the answering model\'s thinking or tool details. Ends with VERDICT: PASS or VERDICT: FAIL.',
+    "Shared by every check mode and check model. Appended to the system prompt, it extends the same assistant identity instead of defining a new one. The checking model receives a user packet that contains the earlier conversation (already checked and passed) as context, the current question, and another model's answer; it checks only the answer to the current question. Later packets contain new answers, and its own earlier replies are kept as its previous check opinions. It never sees the answering model's thinking or tool details. Ends with VERDICT: PASS or VERDICT: FAIL.",
   settingsValidationPromptShared:
     'Shared by all check modes and check models · Leave empty to use the built-in default',
   settingsValidationPromptReset: 'Reset to built-in default',
@@ -224,7 +224,7 @@ export const en = {
     'Each round runs one check (round 1 checks the initial answer; later rounds first revise the answer, then run the next check). When the limit is reached the current answer is delivered (1–20, default 3).',
   settingsValidationGroupFlow: 'How it works',
   settingsValidationFlow:
-    'The answering model replies with the system prompt (round 1) → checking model 1 reviews it → deliver immediately on PASS; otherwise the answering model revises the answer into the next round → the next checking model continues … → after the last checking model fails, the first checking model starts again, and the current answer is delivered when the round limit is reached. When revising, the answering model judges each point of feedback on its merits and only changes what is really wrong instead of following wrong advice. The answering model\'s revision conversation always includes the earlier conversation, its own earlier answers, and the failure reason for each round. Each check receives a user packet with the earlier conversation (already checked and passed) as context, the current question, and the answer to review; it checks only the current question\'s answer. Later checks keep the checker\'s own earlier opinions and receive the new answer, while the answering model\'s thinking and tool details are never included.',
+    "The answering model replies with the system prompt (round 1) → checking model 1 reviews it → deliver immediately on PASS; otherwise the answering model revises the answer into the next round → the next checking model continues … → after the last checking model fails, the first checking model starts again, and the current answer is delivered when the round limit is reached. When revising, the answering model judges each point of feedback on its merits and only changes what is really wrong instead of following wrong advice. The answering model's revision conversation always includes the earlier conversation, its own earlier answers, and the failure reason for each round. Each check receives a user packet with the earlier conversation (already checked and passed) as context, the current question, and the answer to review; it checks only the current question's answer. Later checks keep the checker's own earlier opinions and receive the new answer, while the answering model's thinking and tool details are never included.",
   messageValidating: 'Checking {round}/{maxRounds} · {model}',
   messageValidatingRevising: 'Revising the answer from review feedback · round {round}/{maxRounds}',
   messageValidated: 'Passed the {model} check',
@@ -258,6 +258,8 @@ export const en = {
   apiKeyPlaceholder: 'Enter DeepSeek API Key',
   apiKeyZhipuStart: 'Enter a Zhipu API Key to get started',
   apiKeyZhipuPlaceholder: 'Enter Zhipu API Key',
+  apiKeyBailianStart: 'Enter a Bailian API Key to get started (created in the Beijing region)',
+  apiKeyBailianPlaceholder: 'Enter Bailian API Key (starts with sk-)',
   apiKeyVerifying: 'Verifying...',
   confirm: 'Confirm',
   apiKeyInvalid: 'Invalid API Key. Please check it and try again.',

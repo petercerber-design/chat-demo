@@ -26,10 +26,10 @@ export const ensureApiKey = (provider: ModelProvider = 'deepseek') => {
   return false
 }
 
-/** 首次打开：两家服务商至少配置一个 Key 即可开始使用 */
+/** 首次打开：任一家服务商配置了 Key 即可开始使用 */
 export const ensureAnyApiKey = () => {
   const state = useSettings.getState()
-  if (state.apiKey || state.zhipuApiKey) {
+  if (state.apiKey || state.zhipuApiKey || state.bailianApiKey) {
     return true
   }
   openSettings('data')

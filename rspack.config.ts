@@ -27,6 +27,19 @@ const zhipuDevProxy = [
   },
 ]
 
+/** 百炼 Anthropic 兼容接口的默认地址（华北2·北京，业务空间专属域名；Anthropic 兼容请求体 ≤ 64 MiB、超时 3600s） */
+const BAILIAN_API_ORIGIN = 'https://ws-s0qt51nxmu6bukps.cn-beijing.maas.aliyuncs.com/apps/anthropic'
+/** 百炼同样不返回 CORS 头：开发服务器把 /bailian-api 代理到业务空间专属域名 */
+const BAILIAN_DEV_PROXY_PATH = '/bailian-api'
+const bailianDevProxy = [
+  {
+    context: [BAILIAN_DEV_PROXY_PATH],
+    target: 'https://ws-s0qt51nxmu6bukps.cn-beijing.maas.aliyuncs.com',
+    changeOrigin: true,
+    pathRewrite: { '^/bailian-api': '/apps/anthropic' },
+  },
+]
+
 const cssLoader = {
   loader: 'builtin:lightningcss-loader',
   options: { targets },
@@ -37,6 +50,8 @@ type ConfigOptions = {
   apiOrigin?: string
   /** 智谱 OpenAI 兼容接口的地址，注入为 __ZHIPU_API_ORIGIN__ */
   zhipuApiOrigin?: string
+  /** 百炼 Anthropic 兼容接口的地址（以 /apps/anthropic 结尾），注入为 __BAILIAN_API_ORIGIN__ */
+  bailianApiOrigin?: string
   /** 开发服务器配置，支持本地接口代理 */
   devServer?: Configuration['devServer']
 }
@@ -45,6 +60,7 @@ type ConfigOptions = {
 export const createConfig = ({
   apiOrigin = 'https://api.deepseek.com',
   zhipuApiOrigin = dev ? ZHIPU_DEV_PROXY_PATH : ZHIPU_API_ORIGIN,
+  bailianApiOrigin = dev ? BAILIAN_DEV_PROXY_PATH : BAILIAN_API_ORIGIN,
   devServer,
 }: ConfigOptions = {}): Configuration => ({
   mode: dev ? 'development' : 'production',
@@ -109,6 +125,7 @@ export const createConfig = ({
     new rspack.DefinePlugin({
       __API_ORIGIN__: JSON.stringify(apiOrigin),
       __ZHIPU_API_ORIGIN__: JSON.stringify(zhipuApiOrigin),
+      __BAILIAN_API_ORIGIN__: JSON.stringify(bailianApiOrigin),
     }),
     new rspack.CopyRspackPlugin({
       patterns: [{ from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' }],
@@ -117,8 +134,8 @@ export const createConfig = ({
   performance: { hints: false },
   devServer: {
     port: 8637,
-    // 智谱对话接口不支持浏览器直连，开发时统一经开发服务器转发
-    proxy: zhipuDevProxy,
+    // 智谱与百炼的对话接口都不支持浏览器直连，开发时统一经开发服务器转发
+    proxy: [...zhipuDevProxy, ...bailianDevProxy],
     /**
      * 开发服务器按扩展名推断 Content-Type 时没有 .ico 的映射，图标会以无类型响应返回；
      * 这里补上标准类型，避免部分浏览器拒绝加载。

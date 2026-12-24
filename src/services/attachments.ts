@@ -80,13 +80,42 @@ const getZhipuMaxSizeMB = (file: File) => {
   return ZHIPU_SMALL_EXTS.has(ext) ? 10 : 20
 }
 
+/** PDF 附件按扩展名识别 */
+export const isPdfFile = (name: string) => getFileExt(name) === 'pdf'
+
+/**
+ * 百炼不支持的附件格式：Office 文档与电子书。
+ * 百炼 Anthropic 兼容接口的附件只有图片与 PDF（内联 base64），其余按本地文本读取。
+ */
+const BAILIAN_UNSUPPORTED_EXTS = new Set([
+  'doc',
+  'docx',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+  'epub',
+  'mobi',
+])
+
+/** 百炼附件的体积上限（MB）：PDF 30、图片 20、文本 10（内联 base64 膨胀约 1.33 倍） */
+const getBailianMaxSizeMB = (file: File) => {
+  const ext = getFileExt(file.name)
+  if (ext === 'pdf') {
+    return 30
+  }
+  return isImage(resolveMimeType(file)) ? 20 : 10
+}
+
 /** 文件允许的最大体积（MB），按服务商与上传方式区分 */
 const getMaxSizeMB = (file: File, provider: ModelProvider) =>
   provider === 'zhipu'
     ? getZhipuMaxSizeMB(file)
-    : getUploadPurpose(file.name, isImage(resolveMimeType(file))) === 'user_data'
-      ? MAX_USER_DATA_SIZE_MB
-      : MAX_SIZE_MB
+    : provider === 'bailian'
+      ? getBailianMaxSizeMB(file)
+      : getUploadPurpose(file.name, isImage(resolveMimeType(file))) === 'user_data'
+        ? MAX_USER_DATA_SIZE_MB
+        : MAX_SIZE_MB
 
 /** 添加前校验：格式 → 大小 → 数量，任一不满足即整批不添加 */
 export const validateFiles = (
@@ -95,6 +124,12 @@ export const validateFiles = (
   provider: ModelProvider = 'deepseek'
 ): TranslationMessage | null => {
   if (files.some((file) => !isAcceptedExt(file.name))) {
+    return { key: 'uploadUnsupportedFormat' }
+  }
+  if (
+    provider === 'bailian' &&
+    files.some((file) => BAILIAN_UNSUPPORTED_EXTS.has(getFileExt(file.name)))
+  ) {
     return { key: 'uploadUnsupportedFormat' }
   }
   const oversized = files.find((file) => file.size > getMaxSizeMB(file, provider) * 1024 * 1024)
@@ -184,6 +219,15 @@ const uploadWithProvider = async (
   isImage: boolean,
   signal: AbortSignal
 ): Promise<UploadStep> => {
+  if (provider === 'bailian') {
+    // 百炼：图片与 PDF 在请求里以 base64 内联（由 store 预解析），这里只标记就绪（text 为空串）；
+    // 其余附件按本地文本读取，拼进提问
+    if (isImage || isPdfFile(name)) {
+      return { file: { serverId: null, text: '' } }
+    }
+    signal.throwIfAborted()
+    return { file: { serverId: null, text: await file.text() } }
+  }
   if (provider === 'zhipu') {
     if (needsZhipuParsing(name, isImage)) {
       const taskId = await createZhipuParseTask(
@@ -394,6 +438,19 @@ export const getFileViewType = (name: string) => {
 export const resolveMimeType = (file: File) => file.type || MIME_BY_EXT[getFileExt(file.name)] || ''
 
 export const isImage = (mimeType: string) => mimeType.startsWith('image/')
+
+/** Blob → 不含 Data URI 前缀的 base64 字符串（百炼图片 / PDF 内联块用） */
+export const blobToBase64 = (blob: Blob): Promise<string> =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(reader.error ?? new Error('Cannot read blob'))
+    reader.onload = () => {
+      const result = String(reader.result ?? '')
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.readAsDataURL(blob)
+  })
 
 /** 文件扩展名（大写），用于卡片元信息 */
 export const getExtension = (name: string) => {

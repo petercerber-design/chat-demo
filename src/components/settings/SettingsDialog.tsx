@@ -118,6 +118,7 @@ const SettingsContent = ({
   // 切换分组不丢失正在输入的 API Key
   const deepseekKeyEditor = useApiKeyEditor('deepseek')
   const zhipuKeyEditor = useApiKeyEditor('zhipu')
+  const bailianKeyEditor = useApiKeyEditor('bailian')
   const historyDelete = useHistoryDelete()
   const replacingHistory = useChatStore((state) => state.importingHistory)
   const historyBusy = historyImport.busy || historyDelete.busy || replacingHistory
@@ -199,6 +200,11 @@ const SettingsContent = ({
                 label={t('apiKeyZhipuStart')}
                 placeholder={t('apiKeyZhipuPlaceholder')}
               />
+              <ApiKeyField
+                editor={bailianKeyEditor}
+                label={t('apiKeyBailianStart')}
+                placeholder={t('apiKeyBailianPlaceholder')}
+              />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
@@ -217,7 +223,7 @@ const SettingsContent = ({
                 }
               />
               {isMobile ? (
-                <ApiKeyConfirm editors={[deepseekKeyEditor, zhipuKeyEditor]} />
+                <ApiKeyConfirm editors={[deepseekKeyEditor, zhipuKeyEditor, bailianKeyEditor]} />
               ) : null}
             </>
           )}
@@ -452,7 +458,7 @@ const NumberSetting = ({
             const parsed = Number(next)
             if (next.trim() !== '' && Number.isFinite(parsed)) {
               // 按步长的小数位取整，温度等小数参数不会被四舍五入成整数
-              const factor = 10 ** ((String(step).split('.')[1] ?? '').length)
+              const factor = 10 ** (String(step).split('.')[1] ?? '').length
               const rounded = Math.round(parsed * factor) / factor
               onChange(Math.min(Math.max(rounded, min), max))
             }

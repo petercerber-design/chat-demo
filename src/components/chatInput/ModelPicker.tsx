@@ -2,7 +2,6 @@ import clsx from 'clsx'
 import { useTranslate } from '../../i18n/index.js'
 import { useModelConfig } from '../../services/chat/config.js'
 import { MODEL_OPTIONS, providerOf } from '../../services/chat/models.js'
-import { formatTokenLimit, getModelInfo } from '../../services/chat/tokens.js'
 import { selectSessionModel, setSessionValidationMode } from '../../services/chat/store.js'
 import type { ChatModel } from '../../services/api/types.js'
 import { IconChevronDownOutline14, IconValidationOutline16 } from '../base/icons.js'
@@ -32,10 +31,8 @@ export const ModelPicker = ({
   const options: MenuOption[] = [
     ...MODEL_OPTIONS.map((option) => ({
       key: option.model,
-      // 一并标出上下文上限：当前模型的规格见 services/chat/tokens.ts
-      label: `${option.providerName} · ${option.model} · ${t('modelContextBadge', {
-        limit: formatTokenLimit(getModelInfo(option.model).contextWindow),
-      })}`,
+      // 模型的上下文与输出上限等规格见 services/chat/tokens.ts，菜单只显示模型名与服务商
+      label: `${option.model} · ${option.providerName}`,
       icon: <ProviderIcon provider={option.provider} size={14} />,
       onSelect: () => selectSessionModel(sessionId, option.model),
     })),

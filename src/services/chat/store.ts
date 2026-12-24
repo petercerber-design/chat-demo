@@ -1,21 +1,27 @@
 import { create } from 'zustand'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
+import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import {
+  isBailianModel,
   isZhipuModel,
+  BAILIAN_MODEL,
   ZHIPU_MODEL,
   type ChatModel,
   type CreateMessageRequest,
   type MessageParam,
   type MessageUsage,
 } from '../api/types.js'
+import { streamBailianMessage, type BailianMediaBlock } from '../api/bailian.js'
 import { streamZhipuMessage, type ReasoningEffort, type ZhipuMessage } from '../api/zhipu.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
+  blobToBase64,
   cancelUpload,
   checkImageFileIds,
   describeUploadError,
+  isPdfFile,
   uploadAttachment,
   useUploads,
   type UploadedFile,
@@ -58,6 +64,14 @@ import {
   getReplyReasoning,
   toZhipuMessages,
 } from './zhipu.js'
+import {
+  appendBailianToolMessages,
+  clampBailianMaxTokens,
+  createBailianRequest,
+  needsBailianMedia,
+  toBailianMessages,
+  toBailianTranscript,
+} from './bailian.js'
 import { buildReplyView } from './view.js'
 import {
   buildRevisionInstruction,
@@ -1005,9 +1019,12 @@ type ResolvedAttachment = {
   text?: string
 }
 
-/** 附件是否已经按当前服务商准备好：智谱看解析文本，DeepSeek 看 file_id */
+/**
+ * 附件是否已经按当前服务商准备好：DeepSeek 看 file_id；
+ * 智谱与百炼看解析文本（百炼的图片 / PDF 以空串标记已就绪，由请求内联 base64）。
+ */
 const hasAttachmentUpload = (provider: ModelProvider, file: FileAttachment) =>
-  provider === 'zhipu' ? file.parsedText !== undefined : Boolean(file.serverId)
+  provider === 'deepseek' ? Boolean(file.serverId) : file.parsedText !== undefined
 
 /**
  * 将上传结果写回所有引用同一附件的消息。
@@ -1034,7 +1051,7 @@ const saveAttachmentUploads = (
               if (update === undefined) {
                 return file
               }
-              if (update.provider === 'zhipu') {
+              if (update.provider !== 'deepseek') {
                 return update.text === undefined ? file : { ...file, parsedText: update.text }
               }
               return {
@@ -1201,6 +1218,66 @@ const prepareFiles = async (
   }
 }
 
+/**
+ * 百炼的图片 / PDF 附件以 base64 内联进请求：
+ * 读取本轮提问与进入上下文的历史轮次的本地原件；图片先按长边上限缩放，PDF 原样 base64。
+ * 读不到原件（导入的历史只有元数据）或读取失败时跳过，该附件不进入本次请求。
+ */
+const collectBailianMedia = async (
+  request: Request,
+  signal: AbortSignal
+): Promise<Map<string, BailianMediaBlock>> => {
+  const files = [
+    ...request.question.files,
+    ...getContextRounds(request.history).flatMap(([user]) => user.files),
+  ]
+  const media = new Map<string, BailianMediaBlock>()
+  for (const file of files) {
+    if (!needsBailianMedia(file) || media.has(file.id)) {
+      continue
+    }
+    throwIfAborted(signal)
+    try {
+      const blob = await db.loadFile(file.id)
+      if (!blob) {
+        continue
+      }
+      if (file.isImage) {
+        const source = new File([blob], file.name, { type: blob.type || file.mimeType })
+        const image = await resizeUploadImage(source, signal)
+        const data = await blobToBase64(image)
+        if (data) {
+          media.set(file.id, {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: image.type || file.mimeType || 'image/png',
+              data,
+            },
+          })
+        }
+        continue
+      }
+      // PDF：数据不含 Data URI 前缀，媒体类型固定 application/pdf
+      if (isPdfFile(file.name)) {
+        const data = await blobToBase64(blob)
+        if (data) {
+          media.set(file.id, {
+            type: 'document',
+            source: { type: 'base64', media_type: 'application/pdf', data },
+          })
+        }
+      }
+    } catch {
+      if (signal.aborted) {
+        throw getAbortReason(signal)
+      }
+      // 单个附件读取失败不影响其余附件与提问；该附件不进入本次请求
+    }
+  }
+  return media
+}
+
 /** 本次请求实际会用到的服务端 file_id */
 const collectServerFileIds = (request: Request): Set<string> => {
   const ids = new Set<string>()
@@ -1331,10 +1408,11 @@ const toValidationHistory = (history: Message[]): PlainMessage[] =>
 
 /** 把纯文本对话转成 DeepSeek 请求消息：校验与修改都不回传思考与工具细节 */
 const toDeepseekTranscript = (transcript: PlainMessage[]): MessageParam[] =>
-  transcript.map((message): MessageParam =>
-    message.role === 'assistant'
-      ? { role: 'assistant', content: [{ type: 'text', text: message.content }] }
-      : { role: 'user', content: message.content }
+  transcript.map(
+    (message): MessageParam =>
+      message.role === 'assistant'
+        ? { role: 'assistant', content: [{ type: 'text', text: message.content }] }
+        : { role: 'user', content: message.content }
   )
 
 /**
@@ -1406,8 +1484,11 @@ const streamValidationTurn = async ({
   const provider = providerOf(model)
   const apiKey = getProviderApiKey(useSettings.getState(), provider) ?? ''
   const toolApiKey = getProviderApiKey(useSettings.getState(), 'deepseek') ?? ''
-  /** 该模型的输出上限：按模型分别设置，缺省回落到模型自身的输出上限 */
-  const maxTokens = config.maxTokens[model] ?? getModelInfo(model).maxOutputTokens
+  /** 该模型的输出上限：按模型分别设置，缺省回落到模型自身的输出上限；百炼再按思考模式上限夹取 */
+  const configuredMaxTokens = config.maxTokens[model] ?? getModelInfo(model).maxOutputTokens
+  const maxTokens = isBailianModel(model)
+    ? clampBailianMaxTokens(model, configuredMaxTokens, thinking)
+    : configuredMaxTokens
   // deepseek-flash 使用服务端联网工具；其余模型改为客户端工具调用
   const useClientTools = model !== 'deepseek-flash'
   const maxToolRounds = useClientTools ? config.searchMaxRounds : 0
@@ -1450,54 +1531,77 @@ const streamValidationTurn = async ({
       const allowTools = round < maxToolRounds && !finalContinue
       const offset = reply.blocks.length
       const events =
-        provider === 'zhipu'
-          ? (() => {
-              const messages = toZhipuTranscript(transcript, model)
-              // 续写时重发工具往返，并把已生成的正文 / 思考作为 assistant 前缀
-              appendZhipuToolMessages(messages, reply.blocks, continuations > 0)
+        provider === 'bailian'
+          ? // 百炼：Anthropic 兼容接口，校验线程只回传纯文本与同一模型自己的历史思考
+            (() => {
+              const messages = toBailianTranscript(transcript, model)
+              appendBailianToolMessages(messages, reply.blocks, thinking, continuations > 0)
               if (finalContinue) {
                 messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
               }
-              return streamZhipuMessage(
+              return streamBailianMessage(
                 apiKey,
-                createZhipuRequest({
-                  model: isZhipuModel(model) ? model : ZHIPU_MODEL,
+                createBailianRequest({
+                  model: isBailianModel(model) ? model : BAILIAN_MODEL,
                   system,
                   messages,
-                  temperature: config.temperature,
+                  thinking,
                   reasoningEffort,
                   maxTokens,
-                  tools: allowTools ? getZhipuTools(search) : undefined,
+                  temperature: config.temperature,
+                  tools: allowTools ? getClientTools(search) : undefined,
                 }),
                 signal
               )
             })()
-          : (() => {
-              const messages = toDeepseekTranscript(transcript)
-              appendClientToolMessages(messages, reply.blocks, thinking, continuations > 0)
-              if (finalContinue) {
-                messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
-              }
-              return streamMessage(
-                apiKey,
-                {
-                  model,
-                  system,
-                  max_token: maxTokens,
-                  messages,
-                  thinking: { type: thinking ? 'enabled' : 'disabled' },
-                  safety_check: { level: config.safetyCheckLevel },
-                  output_config: { effort: reasoningEffort },
-                  tools:
-                    model === 'deepseek-flash'
-                      ? serverTools(search)
-                      : allowTools
-                        ? getClientTools(search)
-                        : [],
-                },
-                signal
-              )
-            })()
+          : provider === 'zhipu'
+            ? (() => {
+                const messages = toZhipuTranscript(transcript, model)
+                // 续写时重发工具往返，并把已生成的正文 / 思考作为 assistant 前缀
+                appendZhipuToolMessages(messages, reply.blocks, continuations > 0)
+                if (finalContinue) {
+                  messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                }
+                return streamZhipuMessage(
+                  apiKey,
+                  createZhipuRequest({
+                    model: isZhipuModel(model) ? model : ZHIPU_MODEL,
+                    system,
+                    messages,
+                    temperature: config.temperature,
+                    reasoningEffort,
+                    maxTokens,
+                    tools: allowTools ? getZhipuTools(search) : undefined,
+                  }),
+                  signal
+                )
+              })()
+            : (() => {
+                const messages = toDeepseekTranscript(transcript)
+                appendClientToolMessages(messages, reply.blocks, thinking, continuations > 0)
+                if (finalContinue) {
+                  messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                }
+                return streamMessage(
+                  apiKey,
+                  {
+                    model,
+                    system,
+                    max_token: maxTokens,
+                    messages,
+                    thinking: { type: thinking ? 'enabled' : 'disabled' },
+                    safety_check: { level: config.safetyCheckLevel },
+                    output_config: { effort: reasoningEffort },
+                    tools:
+                      model === 'deepseek-flash'
+                        ? serverTools(search)
+                        : allowTools
+                          ? getClientTools(search)
+                          : [],
+                  },
+                  signal
+                )
+              })()
       const blockIndexes = new Map<number, number>()
       /**
        * 正文只取最后一个工具块之后的文本：工具调用前的说明文字不作为正文，
@@ -2005,6 +2109,11 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       try {
         const prepared = await prepareFiles(sessionId, request, controller.signal, provider)
         preparing = false
+        // 百炼的图片 / PDF 附件以 base64 内联：读取本地原件（文本附件的就绪标记已由 prepareFiles 写入）
+        const bailianMedia =
+          provider === 'bailian'
+            ? await collectBailianMedia(prepared, controller.signal)
+            : undefined
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         const latestReminder = prepared.prefix
           ? prepared.prefix.latestReminder
@@ -2013,8 +2122,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         updateReply(sessionId, reply)
         persist(sessionId)
 
-        // 智谱不返回生成标题，首轮用本地截取的提问文本填充会话列表。
-        if (provider === 'zhipu' && titleRequests.has(controller) && !controller.signal.aborted) {
+        // 智谱与百炼不返回生成标题，首轮用本地截取的提问文本填充会话列表。
+        if (
+          provider !== 'deepseek' &&
+          titleRequests.has(controller) &&
+          !controller.signal.aborted
+        ) {
           const title = createLocalTitle(prepared.question)
           if (title) {
             updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
@@ -2046,8 +2159,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               answererIndex >= 0 ? answererIndex : 0
             )
           : reasoningEffort
-        /** 本次请求的输出上限：按模型分别设置，缺省回落到模型自身的输出上限 */
-        const maxTokens = maxTokensByModel[curModel] ?? getModelInfo(curModel).maxOutputTokens
+        /** 本次请求的输出上限：按模型分别设置，缺省回落到模型自身的输出上限；百炼再按思考模式上限夹取 */
+        const configuredMaxTokens =
+          maxTokensByModel[curModel] ?? getModelInfo(curModel).maxOutputTokens
+        const maxTokens = isBailianModel(curModel)
+          ? clampBailianMaxTokens(curModel, configuredMaxTokens, initial.thinking ?? false)
+          : configuredMaxTokens
         // deepseek-flash 仍用服务端联网工具；其他模型改成客户端工具调用：
         // 抓取工具始终声明，搜索工具按智能搜索开关声明，执行体是 DeepSeek Search / Fetch API。
         const useClientTools = curModel !== 'deepseek-flash'
@@ -2056,7 +2173,8 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
          * 最后一次允许的自动续写：不再声明工具，并在末尾追加催促说明，
          * 要求模型停止推理、直接总结当前结论（哪怕问题没解决），避免反复思考不给结果。
          */
-        const finalContinue = autoContinue && continuations + 1 >= getAutoContinueRounds(curModel, maxTokens)
+        const finalContinue =
+          autoContinue && continuations + 1 >= getAutoContinueRounds(curModel, maxTokens)
         /** 本次请求开始前已生成的内容长度（正文 + 思考）：自动续写没有产生新内容时不再重复请求 */
         const generatedLength = getReplyGeneratedLength(reply)
         // 续写时 reply.blocks 已包含原回答；工具往返只拼本轮新产生的块，避免重复发送。
@@ -2070,49 +2188,17 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           // 最后一次续写不再声明工具：催促模型直接给出结论，避免又去检索
           const allowTools = round < maxToolRounds && !finalContinue
           const events =
-            provider === 'zhipu'
-              ? // 智谱：OpenAI 兼容接口，GLM 模型只接收文本，附件使用解析出的文本
+            provider === 'bailian'
+              ? // 百炼：Anthropic 兼容接口，图片 / PDF 以 base64 内联，其余附件用解析文本
                 (() => {
-                  const messages = toZhipuMessages(
-                    prepared.history,
-                    prepared.question,
-                    prepared.prefix
-                  )
-                  appendZhipuToolMessages(
-                    messages,
-                    resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
-                    resendPrefix
-                  )
-                  if (finalContinue) {
-                    // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
-                    messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
-                  }
-                  return streamZhipuMessage(
-                    apiKey,
-                    createZhipuRequest({
-                      // 会话模型属于智谱时按其发送；旧数据异常时回落到默认智谱模型
-                      model: isZhipuModel(curModel) ? curModel : ZHIPU_MODEL,
-                      system: systemPrompt,
-                      messages,
-                      temperature,
-                      reasoningEffort: answerReasoningEffort,
-                      maxTokens,
-                      tools: allowTools ? getZhipuTools(initial.search ?? false) : undefined,
-                    }),
-                    controller.signal
-                  )
-                })()
-              : // DeepSeek：Anthropic 兼容接口，保持原有请求结构
-                (() => {
-                  const messages = toRequestMessages(
+                  const messages = toBailianMessages(
                     prepared.history,
                     prepared.question,
                     prepared.prefix,
                     initial.thinking ?? false,
-                    latestReminder,
-                    curModel
+                    bailianMedia
                   )
-                  appendClientToolMessages(
+                  appendBailianToolMessages(
                     messages,
                     resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
                     initial.thinking ?? false,
@@ -2122,41 +2208,112 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                     // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
                     messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
                   }
-                  return streamMessage(
+                  return streamBailianMessage(
                     apiKey,
-                    {
-                      model: curModel,
+                    createBailianRequest({
+                      // 会话模型属于百炼时按其发送；旧数据异常时回落到默认百炼模型
+                      model: isBailianModel(curModel) ? curModel : BAILIAN_MODEL,
                       system: systemPrompt,
-                      max_token: maxTokens,
                       messages,
-                      thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
-                      safety_check: { level: safetyCheckLevel },
-                      output_config: { effort: answerReasoningEffort },
-                      // deepseek-flash 声明服务端联网工具；其余模型按开关声明客户端工具
-                      tools:
-                        curModel === 'deepseek-flash'
-                          ? serverTools(initial.search ?? false)
-                          : allowTools
-                            ? getClientTools(initial.search ?? false)
-                            : [],
-                      // ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
-                    },
+                      thinking: initial.thinking ?? false,
+                      reasoningEffort: answerReasoningEffort,
+                      maxTokens,
+                      temperature,
+                      tools: allowTools ? getClientTools(initial.search ?? false) : undefined,
+                    }),
                     controller.signal
                   )
                 })()
+              : provider === 'zhipu'
+                ? // 智谱：OpenAI 兼容接口，GLM 模型只接收文本，附件使用解析出的文本
+                  (() => {
+                    const messages = toZhipuMessages(
+                      prepared.history,
+                      prepared.question,
+                      prepared.prefix
+                    )
+                    appendZhipuToolMessages(
+                      messages,
+                      resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
+                      resendPrefix
+                    )
+                    if (finalContinue) {
+                      // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
+                      messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                    }
+                    return streamZhipuMessage(
+                      apiKey,
+                      createZhipuRequest({
+                        // 会话模型属于智谱时按其发送；旧数据异常时回落到默认智谱模型
+                        model: isZhipuModel(curModel) ? curModel : ZHIPU_MODEL,
+                        system: systemPrompt,
+                        messages,
+                        temperature,
+                        reasoningEffort: answerReasoningEffort,
+                        maxTokens,
+                        tools: allowTools ? getZhipuTools(initial.search ?? false) : undefined,
+                      }),
+                      controller.signal
+                    )
+                  })()
+                : // DeepSeek：Anthropic 兼容接口，保持原有请求结构
+                  (() => {
+                    const messages = toRequestMessages(
+                      prepared.history,
+                      prepared.question,
+                      prepared.prefix,
+                      initial.thinking ?? false,
+                      latestReminder,
+                      curModel
+                    )
+                    appendClientToolMessages(
+                      messages,
+                      resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
+                      initial.thinking ?? false,
+                      resendPrefix
+                    )
+                    if (finalContinue) {
+                      // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
+                      messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                    }
+                    return streamMessage(
+                      apiKey,
+                      {
+                        model: curModel,
+                        system: systemPrompt,
+                        max_token: maxTokens,
+                        messages,
+                        thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
+                        safety_check: { level: safetyCheckLevel },
+                        output_config: { effort: answerReasoningEffort },
+                        // deepseek-flash 声明服务端联网工具；其余模型按开关声明客户端工具
+                        tools:
+                          curModel === 'deepseek-flash'
+                            ? serverTools(initial.search ?? false)
+                            : allowTools
+                              ? getClientTools(initial.search ?? false)
+                              : [],
+                        // ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
+                      },
+                      controller.signal
+                    )
+                  })()
           const blockIndexes = new Map<number, number>()
           for await (const event of events) {
             receivedContent ||= event.type === 'content_block_start'
             if (
               event.type === 'message_delta' &&
-              (event.delta.stop_reason === 'end_turn' || event.delta.stop_reason === 'max_tokens') &&
+              (event.delta.stop_reason === 'end_turn' ||
+                event.delta.stop_reason === 'max_tokens') &&
               event.delta.title?.trim() &&
               titleRequests.has(controller) &&
               !controller.signal.aborted &&
               !get().importingHistory
             ) {
               const title = event.delta.title.trim()
-              updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
+              updateSession(sessionId, (session) =>
+                session.title ? session : { ...session, title }
+              )
               titleRequests.delete(controller)
             }
             reply = applyEvent(reply, event, Date.now(), blockIndexes)

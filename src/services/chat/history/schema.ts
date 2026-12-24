@@ -1,9 +1,5 @@
 import { BackupError, fail } from './errors.js'
-import {
-  DEFAULT_MODEL,
-  DEFAULT_MODEL_PROVIDER,
-  type ModelProvider,
-} from '../models.js'
+import { DEFAULT_MODEL, DEFAULT_MODEL_PROVIDER, type ModelProvider } from '../models.js'
 import {
   EXPORT_FORMAT_VERSION,
   type ChatMessage,
@@ -72,11 +68,10 @@ const oneOf =
 
 const tipStyle = oneOf('INFO', 'WARNING', 'CAUTION')
 const searchStatus = oneOf('WIP', 'FINISHED', 'FAILED')
-/** 旧归档没有模型字段，按 DeepSeek V4 Pro 读取。 */
+/** 旧归档没有模型字段，按 DeepSeek V4 Pro 读取；服务商支持 deepseek / zhipu / bailian。 */
 const modelProvider: Read<ModelProvider> = (value) =>
-  value === undefined ? DEFAULT_MODEL_PROVIDER : oneOf('deepseek')(value)
-const modelName: Read<string> = (value) =>
-  value === undefined ? DEFAULT_MODEL : string(value)
+  value === undefined ? DEFAULT_MODEL_PROVIDER : oneOf('deepseek', 'zhipu', 'bailian')(value)
+const modelName: Read<string> = (value) => (value === undefined ? DEFAULT_MODEL : string(value))
 const toolMetadata = (item: Record<string, unknown>) => ({
   ...('stage_id' in item ? { stage_id: count(item.stage_id) } : {}),
   ...('group_id' in item ? { group_id: count(item.group_id) } : {}),

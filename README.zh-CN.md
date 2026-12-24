@@ -58,16 +58,16 @@ API Key 和设置保存在浏览器 localStorage，会话及附件原件保存�
 | `pnpm lint`   | oxlint 检查         |
 | `pnpm format` | oxfmt 格式化        |
 
-[rspack.config.ts](rspack.config.ts) 默认连接 `https://api.deepseek.com`，开发时把智谱的 OpenAI 兼容接口代理到 `/zhipu-api`。`createConfig({ apiOrigin, zhipuApiOrigin, devServer })` 支持自定义 API 地址和开发服务器代理。`open.bigmodel.cn` 的 `/chat/completions` 不返回 CORS 头，生产部署需把 `zhipuApiOrigin` 指向同源的转发服务。
+[rspack.config.ts](rspack.config.ts) 默认连接 `https://api.deepseek.com`，开发时把智谱的 OpenAI 兼容接口代理到 `/zhipu-api`、把百炼的 Anthropic 兼容接口代理到 `/bailian-api`。`createConfig({ apiOrigin, zhipuApiOrigin, bailianApiOrigin, devServer })` 支持自定义 API 地址和开发服务器代理。`open.bigmodel.cn` 的 `/chat/completions` 不返回 CORS 头，生产部署需把 `zhipuApiOrigin` 指向同源的转发服务；百炼同理，`bailianApiOrigin` 默认指向华北2（北京）的业务空间专属域名（`https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/apps/anthropic`）。
 
-聊天支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`，Anthropic 兼容的 Messages / Files API）和智谱（`glm-5.4` / `glm-5.3` / `glm-5.3-flash`，OpenAI 兼容的对话补全，带 `thinking` / `reasoning_effort`，附件走异步文件解析接口（`Prime` / `Expert` / `Lite` 可选，默认 `Lite`））。模型设置中的「推理程度」同时用于 DeepSeek 的 `output_config` 和智谱的 `reasoning_effort`，DeepSeek 的其他请求扩展保持不变。语音使用 ASR / TTS 接口，固定使用 DeepSeek 的 API Key。DeepSeek 请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准。
+聊天支持 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`，Anthropic 兼容的 Messages / Files API）和智谱（`glm-5.4` / `glm-5.3` / `glm-5.3-flash`，OpenAI 兼容的对话补全，带 `thinking` / `reasoning_effort`，附件走异步文件解析接口（`Prime` / `Expert` / `Lite` 可选，默认 `Lite`）），以及百炼（`qwen4-max` / `qwen3.8-max` / `qwen3.8-flash`，Anthropic 兼容的 `/apps/anthropic` 接口，`thinking` 开关 + `output_config.effort`（`max` → `xhigh`），历史思考与续写前缀以 thinking 块回传；图片与 PDF 以 base64 内联，PDF 由百炼服务端解析并按 0.02 元/页计入费用；`max_tokens` 按模型夹取：qwen4-max 思考模式 262,144，其余 131,072）。模型设置中的「推理程度」同时用于 DeepSeek 与百炼的 `output_config` 和智谱的 `reasoning_effort`，DeepSeek 的其他请求扩展保持不变。语音使用 ASR / TTS 接口，固定使用 DeepSeek 的 API Key。DeepSeek 请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准；百炼支持文本、图片与 PDF，不支持 Office 文档与电子书。
 
 ## 网络搜索与抓取
 
 - `deepseek-flash` 保留服务端联网工具：开启智能搜索时声明 `deepseek_web_search`，并始终声明 `deepseek_read_url`；搜索与网页读取由服务端执行，客户端不执行任何工具。
-- 其余模型（`deepseek-v4-pro` 和全部智谱 GLM 模型）改用客户端工具调用：始终声明 `fetch` 函数工具（对应 `deepseek_read_url`），开启智能搜索时再声明 `web_search`；模型通过 `tool_use`（Anthropic）或 `tool_calls`（OpenAI 兼容）请求调用，应用执行后以 `tool_result` 或 `role: tool` 回传结果。单轮回答最多执行「工具调用轮数」次工具调用。
+- 其余模型（`deepseek-v4-pro`、全部智谱 GLM 模型与全部百炼 Qwen 模型）改用客户端工具调用：始终声明 `fetch` 函数工具（对应 `deepseek_read_url`），开启智能搜索时再声明 `web_search`；模型通过 `tool_use`（Anthropic）或 `tool_calls`（OpenAI 兼容）请求调用，应用执行后以 `tool_result` 或 `role: tool` 回传结果。单轮回答最多执行「工具调用轮数」次工具调用。
 - 搜索与抓取固定调用 DeepSeek Search API（`POST /v1/tools/search`）和 Fetch API（`POST /v1/tools/fetch`），固定使用 DeepSeek API Key，智谱模型也不例外；两者按成功请求计费，`count` 不影响单价。
-- 设置 → 模型设置 → 搜索设置 可配置返回条数（`count`，1–50，默认 10）、是否返回网页正文（`need_content`，默认关闭）以及工具调用轮数（1–100，默认 10）。智谱内置 `web_search` 与网页阅读接口不再用于搜索。
+- 设置 → 模型设置 → 搜索设置 可配置返回条数（`count`，1–50，默认 10）、是否返回网页正文（`need_content`，默认关闭）以及工具调用轮数（1–100，默认 10）。智谱内置 `web_search` 与网页阅读接口不再用于搜索；百炼 Qwen 同样使用客户端工具，不声明服务端 `web_search`（使用服务端工具的回答不能继续生成，保留客户端工具以保障续写）。
 - 时间线中的搜索步骤、来源与正文引用同时支持服务端工具块和客户端工具结果。
 
 ```text

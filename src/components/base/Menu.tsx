@@ -22,10 +22,10 @@ export const Menu = ({
 }) => {
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
-  // 左侧对齐并再左移 5px，让菜单文字与触发元素图标对齐
+  // 左侧对齐并再左移 5px，让菜单文字与触发元素图标对齐；最多 320px 高，超出在菜单内滚动
   const { anchorRef, floatingRef, position } = useAnchoredPosition<HTMLSpanElement, HTMLDivElement>(
     open,
-    { align: 'start', alignOffset: -5, offset: 4 }
+    { align: 'start', alignOffset: -5, offset: 4, maxHeight: 320, minSpace: 160 }
   )
   useDismiss(open, [anchorRef, floatingRef], close)
 

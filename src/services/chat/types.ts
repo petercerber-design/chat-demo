@@ -1,10 +1,6 @@
 import type { TranslationMessage } from '../../i18n/index.js'
 import type { ApiErrorKind } from '../api/client.js'
-import {
-  getSessionModel,
-  getSessionProvider,
-  type ModelProvider,
-} from './models.js'
+import { getSessionModel, getSessionProvider, type ModelProvider } from './models.js'
 import type {
   ChatModel,
   MessageUsage,
@@ -223,6 +219,11 @@ export type AssistantMessage = MessageBranch & {
    * 用于 token 统计与费用估算；归档导入的历史没有该字段，统计时回落到 usage。
    */
   usageTotal?: MessageUsage
+  /**
+   * 百炼 PDF 文档解析页数累计：每条包含 PDF 的请求按响应顶层 x_tools.pdf_page_parser.count 相加，
+   * 用于把解析费（0.02 元/页）计入成本；其他服务商不产生该字段。
+   */
+  pdfPages?: number
   error?: {
     /** upload：发送前补传附件失败，请求没有发出 */
     kind: ApiErrorKind | 'upload'

@@ -23,7 +23,7 @@ export const SessionUsage = ({ session }: { session: Session }) => {
   if (!summary) {
     return null
   }
-  const { totals, validation, validationCost, cost, context } = summary
+  const { totals, validation, validationCost, cost, context, pdfPages, pdfCost } = summary
   const input = totals.input + validation.input
   const cached = totals.cached + validation.cached
   const detail = (
@@ -34,7 +34,9 @@ export const SessionUsage = ({ session }: { session: Session }) => {
           cached: formatTokens(cached),
         })}
       </div>
-      <div>{t('sessionTokensOutput', { tokens: formatTokens(totals.output + validation.output) })}</div>
+      <div>
+        {t('sessionTokensOutput', { tokens: formatTokens(totals.output + validation.output) })}
+      </div>
       {context ? (
         <div>
           {t('sessionTokensContext', {
@@ -51,6 +53,9 @@ export const SessionUsage = ({ session }: { session: Session }) => {
             cost: formatCost(validationCost),
           })}
         </div>
+      ) : null}
+      {pdfPages > 0 ? (
+        <div>{t('sessionTokensPdfParse', { pages: pdfPages, cost: formatCost(pdfCost) })}</div>
       ) : null}
       <div>{t('sessionTokensCost', { cost: formatCost(cost) })}</div>
     </div>

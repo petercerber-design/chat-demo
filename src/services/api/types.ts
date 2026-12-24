@@ -19,7 +19,21 @@ export const ZHIPU_MODEL: ZhipuModel = 'glm-5.4'
 export const isZhipuModel = (value: string): value is ZhipuModel =>
   (ZHIPU_MODELS as readonly string[]).includes(value)
 
-export type ChatModel = 'deepseek-flash' | 'deepseek-v4-pro' | ZhipuModel
+/**
+ * 百炼（阿里云）千问模型：经 Anthropic 兼容接口（/apps/anthropic）调用。
+ * qwen4-max 思考模式最大输出 262,144（含思考+回答）；qwen3.8-max 与 qwen3.8-flash 两种模式均为 131,072。
+ */
+export const BAILIAN_MODELS = ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash'] as const
+
+export type BailianModel = (typeof BAILIAN_MODELS)[number]
+
+/** 默认百炼模型：Qwen4-Max 旗舰模型，1M 上下文 */
+export const BAILIAN_MODEL: BailianModel = 'qwen4-max'
+
+export const isBailianModel = (value: string): value is BailianModel =>
+  (BAILIAN_MODELS as readonly string[]).includes(value)
+
+export type ChatModel = 'deepseek-flash' | 'deepseek-v4-pro' | ZhipuModel | BailianModel
 
 // ---------- 响应：内容块 ----------
 
@@ -225,7 +239,7 @@ export type CreateMessageRequest = {
   tools: (DeepseekWebSearchTool | DeepseekReadUrlTool | ClientToolDefinition)[]
   safety_check: { level: 'low' | 'high' }
   title?: { enabled: boolean }
-  max_token?: number,
+  max_token?: number
   /** 扩展模式下的推理程度，由模型设置中的「推理程度」配置 */
   output_config?: { effort: 'max' | 'high' | 'low' }
 }
@@ -277,6 +291,8 @@ export type MessageStreamEvent =
         title?: string
       }
       usage?: MessageUsage
+      /** 百炼：响应顶层 x_tools.pdf_page_parser.count 的 PDF 解析页数（按页计费） */
+      pdfPages?: number
     }
   | { type: 'message_stop' }
   | { type: 'ping' }
