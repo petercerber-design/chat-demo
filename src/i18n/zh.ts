@@ -128,7 +128,7 @@ export const zh = {
     '模型切换位于输入框右下角；新对话沿用最近选择的模型，已保存的对话使用自己的模型。',
   settingsModelMaxTokens: '最大输出 Token',
   settingsModelMaxTokensDescription:
-    '单次请求允许生成的最大 Token 数（1–1000000），默认取模型自身的输出上限（{max}）；同一厂商的模型共用该值。当前：{models}。',
+    '单次请求允许生成的最大 Token 数（1–1048576），默认取模型自身的输出上限（{max}）；同一厂商的模型共用该值。当前：{models}。',
   settingsModelAutoContinue: '自动续写',
   settingsModelAutoContinueDescription:
     '回答因达到输出上限被截断时（含智谱 GLM 在约 2.48 万 tokens 处提前结束、以及用了搜索 / 链接阅读的回答），自动带上已生成的内容继续请求，相当于自动点击「继续生成」。续写次数按完成度自动决定：一直续写到不再被截断、连续没有实质新内容、或达到模型允许的输出上限为止。安全拒绝与模板提示的回答不续写。',
@@ -136,7 +136,7 @@ export const zh = {
   settingsModelAutoContinueOff: '关闭',
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
-    '智谱 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash 的采样温度（0–1，默认 0.2），值越低越稳定，越高越发散；仅影响智谱模型。',
+    '智谱 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash 的采样温度（0–1，默认 0.2），值越低越稳定，越高越发散；仅影响智谱模型，Kimi 的采样参数固定、不使用该值。',
   settingsModelZhipuParseTool: '文件解析服务',
   settingsModelZhipuParseToolDescription:
     '附件的智谱异步文件解析服务：Prime 按页计费（0.12 元/页），适合复杂版式与图文混排；Expert 按页计费（0.012 元/页），只支持 PDF；Lite 当前免费、解析速度快，只返回纯文本。默认 Lite。',
@@ -145,7 +145,7 @@ export const zh = {
   settingsModelZhipuParseToolLite: 'Lite（免费）',
   settingsModelReasoningEffort: '推理程度',
   settingsModelReasoningEffortDescription:
-    '思考强度：max 为深度推理，high 为增强推理；DeepSeek 通过 output_config、智谱通过 reasoning_effort 生效。',
+    '思考强度：max 为深度推理，high 为增强推理；DeepSeek 与百炼通过 output_config、智谱与 Kimi 通过 reasoning_effort 生效。Kimi K3.1 Pro 始终开启深度思考，无法关闭。',
   settingsModelReasoningEffortMax: 'max（深度推理）',
   settingsModelReasoningEffortHigh: 'high（增强推理）',
   settingsModelSearchCount: '返回条数',
@@ -253,6 +253,8 @@ export const zh = {
   apiKeyZhipuPlaceholder: '请输入智谱 API Key',
   apiKeyBailianStart: '输入百炼 API Key 开始使用（华北2·北京地域的 Key）',
   apiKeyBailianPlaceholder: '请输入百炼 API Key（sk- 开头）',
+  apiKeyKimiStart: '输入 Kimi API Key 开始使用（Kimi 开放平台国内站创建的 Key）',
+  apiKeyKimiPlaceholder: '请输入 Kimi API Key（sk- 开头）',
   apiKeyVerifying: '正在验证...',
   confirm: '确定',
   apiKeyInvalid: 'API Key 无效，请检查后重试',

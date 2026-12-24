@@ -119,6 +119,7 @@ const SettingsContent = ({
   const deepseekKeyEditor = useApiKeyEditor('deepseek')
   const zhipuKeyEditor = useApiKeyEditor('zhipu')
   const bailianKeyEditor = useApiKeyEditor('bailian')
+  const kimiKeyEditor = useApiKeyEditor('kimi')
   const historyDelete = useHistoryDelete()
   const replacingHistory = useChatStore((state) => state.importingHistory)
   const historyBusy = historyImport.busy || historyDelete.busy || replacingHistory
@@ -205,6 +206,11 @@ const SettingsContent = ({
                 label={t('apiKeyBailianStart')}
                 placeholder={t('apiKeyBailianPlaceholder')}
               />
+              <ApiKeyField
+                editor={kimiKeyEditor}
+                label={t('apiKeyKimiStart')}
+                placeholder={t('apiKeyKimiPlaceholder')}
+              />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
               <SettingCell
@@ -223,7 +229,7 @@ const SettingsContent = ({
                 }
               />
               {isMobile ? (
-                <ApiKeyConfirm editors={[deepseekKeyEditor, zhipuKeyEditor, bailianKeyEditor]} />
+                <ApiKeyConfirm editors={[deepseekKeyEditor, zhipuKeyEditor, bailianKeyEditor, kimiKeyEditor]} />
               ) : null}
             </>
           )}

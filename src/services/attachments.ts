@@ -4,6 +4,7 @@ import { getAbortReason, throwIfAborted } from '../utils/abort.js'
 import { isUploadImageOversized } from '../utils/resizeUploadImage.js'
 import { uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
+import { extractKimiFile } from './api/kimi.js'
 import type { FilePurpose } from './api/types.js'
 import { createZhipuParseTask, waitZhipuParseResult } from './api/zhipu.js'
 import type { ModelProvider } from './chat/models.js'
@@ -107,15 +108,55 @@ const getBailianMaxSizeMB = (file: File) => {
   return isImage(resolveMimeType(file)) ? 20 : 10
 }
 
-/** 文件允许的最大体积（MB），按服务商与上传方式区分 */
+/**
+ * Kimi 只接受这几种图片：SVG 会被服务端拒绝（实测 400），heic / tiff / avif 浏览器解不了；
+ * 其余图片扩展名在 Kimi 下按不支持的格式处理。
+ */
+const KIMI_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'])
+
+/** Kimi 的 file-extract 支持的文档类格式（抽取成 Markdown 文本）；其余按本地文本读取 */
+const KIMI_DOCUMENT_EXTS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'ppt',
+  'pptx',
+  'xls',
+  'xlsx',
+  'epub',
+  'mobi',
+])
+
+/** Kimi 附件的体积上限（MB）：文档 30、图片 20、文本 10（图片内联 base64 后仍远小于 100M） */
+const getKimiMaxSizeMB = (file: File) => {
+  const ext = getFileExt(file.name)
+  if (KIMI_DOCUMENT_EXTS.has(ext)) {
+    return 30
+  }
+  return isImage(resolveMimeType(file)) || KIMI_IMAGE_EXTS.has(ext) ? 20 : 10
+}
+
+/** 文件是否是可被 Kimi 接受的图片：是图片扩展名时必须在白名单内 */
+const isKimiImageFile = (file: File) => KIMI_IMAGE_EXTS.has(getFileExt(file.name))
+
+/** 图片文件但不是 Kimi 支持的格式（svg / ico / tiff / heic / avif 等） */
+const isUnsupportedKimiImage = (file: File) =>
+  !isKimiImageFile(file) &&
+  (isImage(getFileViewType(file.name)) || isImage(resolveMimeType(file)))
+
+/** 文件允许的最大体积（MB）：每个服务商各自的上限 */
+const MAX_SIZE_MB_BY_PROVIDER: Record<ModelProvider, (file: File) => number> = {
+  deepseek: (file) =>
+    getUploadPurpose(file.name, isImage(resolveMimeType(file))) === 'user_data'
+      ? MAX_USER_DATA_SIZE_MB
+      : MAX_SIZE_MB,
+  zhipu: getZhipuMaxSizeMB,
+  bailian: getBailianMaxSizeMB,
+  kimi: getKimiMaxSizeMB,
+}
+
 const getMaxSizeMB = (file: File, provider: ModelProvider) =>
-  provider === 'zhipu'
-    ? getZhipuMaxSizeMB(file)
-    : provider === 'bailian'
-      ? getBailianMaxSizeMB(file)
-      : getUploadPurpose(file.name, isImage(resolveMimeType(file))) === 'user_data'
-        ? MAX_USER_DATA_SIZE_MB
-        : MAX_SIZE_MB
+  MAX_SIZE_MB_BY_PROVIDER[provider](file)
 
 /** 添加前校验：格式 → 大小 → 数量，任一不满足即整批不添加 */
 export const validateFiles = (
@@ -130,6 +171,9 @@ export const validateFiles = (
     provider === 'bailian' &&
     files.some((file) => BAILIAN_UNSUPPORTED_EXTS.has(getFileExt(file.name)))
   ) {
+    return { key: 'uploadUnsupportedFormat' }
+  }
+  if (provider === 'kimi' && files.some(isUnsupportedKimiImage)) {
     return { key: 'uploadUnsupportedFormat' }
   }
   const oversized = files.find((file) => file.size > getMaxSizeMB(file, provider) * 1024 * 1024)
@@ -210,25 +254,27 @@ export type UploadedFile = { serverId: string | null; text?: string }
  */
 type UploadStep = { file: UploadedFile } | { parseTaskId: string }
 
-/** DeepSeek：图片先缩放后按 purpose 上传；智谱：文档/图片创建异步解析任务，其余按本地文本读取 */
-const uploadWithProvider = async (
-  provider: ModelProvider,
+/**
+ * 各服务商的上传方式：
+ * - DeepSeek：图片先缩放后按 purpose 上传到 Files API，历史里以 file_id 引用；
+ * - 智谱：文档 / 图片创建异步解析任务，其余按本地文本读取；
+ * - 百炼：图片与 PDF 在请求里以 base64 内联（由 store 预解析），这里只标记就绪；
+ * - Kimi：图片同样由 store 以内联 base64 发送，文档类交 file-extract 抽取成文本，其余按本地文本读取。
+ */
+type ProviderUpload = (
   apiKey: string,
   file: File,
   name: string,
   isImage: boolean,
   signal: AbortSignal
-): Promise<UploadStep> => {
-  if (provider === 'bailian') {
-    // 百炼：图片与 PDF 在请求里以 base64 内联（由 store 预解析），这里只标记就绪（text 为空串）；
-    // 其余附件按本地文本读取，拼进提问
-    if (isImage || isPdfFile(name)) {
-      return { file: { serverId: null, text: '' } }
-    }
-    signal.throwIfAborted()
-    return { file: { serverId: null, text: await file.text() } }
-  }
-  if (provider === 'zhipu') {
+) => Promise<UploadStep>
+
+const UPLOAD_BY_PROVIDER: Record<ModelProvider, ProviderUpload> = {
+  deepseek: async (apiKey, file, name, isImage, signal) => {
+    const object = await uploadFile(apiKey, file, getUploadPurpose(name, isImage), signal)
+    return { file: { serverId: object.id } }
+  },
+  zhipu: async (apiKey, file, name, isImage, signal) => {
     if (needsZhipuParsing(name, isImage)) {
       const taskId = await createZhipuParseTask(
         apiKey,
@@ -240,10 +286,36 @@ const uploadWithProvider = async (
     }
     signal.throwIfAborted()
     return { file: { serverId: null, text: await file.text() } }
-  }
-  const object = await uploadFile(apiKey, file, getUploadPurpose(name, isImage), signal)
-  return { file: { serverId: object.id } }
+  },
+  bailian: async (_apiKey, file, name, isImage, signal) => {
+    // 图片与 PDF 由 store 预解析成 base64 内联块；这里只标记就绪（text 为空串）
+    if (isImage || isPdfFile(name)) {
+      return { file: { serverId: null, text: '' } }
+    }
+    signal.throwIfAborted()
+    return { file: { serverId: null, text: await file.text() } }
+  },
+  kimi: async (apiKey, file, name, isImage, signal) => {
+    // 图片由 store 预解析成 data URI；这里只标记就绪（text 为空串）
+    if (isImage || isKimiImageFile(file)) {
+      return { file: { serverId: null, text: '' } }
+    }
+    if (KIMI_DOCUMENT_EXTS.has(getFileExt(name))) {
+      return { file: { serverId: null, text: await extractKimiFile(apiKey, file, signal) } }
+    }
+    signal.throwIfAborted()
+    return { file: { serverId: null, text: await file.text() } }
+  },
 }
+
+const uploadWithProvider = (
+  provider: ModelProvider,
+  apiKey: string,
+  file: File,
+  name: string,
+  isImage: boolean,
+  signal: AbortSignal
+): Promise<UploadStep> => UPLOAD_BY_PROVIDER[provider](apiKey, file, name, isImage, signal)
 
 /** 排队上传，最多同时上传 MAX_CONCURRENT 个；排队期间中止的任务不会发出请求 */
 const enqueueUpload = (

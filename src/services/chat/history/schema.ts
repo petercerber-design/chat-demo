@@ -68,9 +68,11 @@ const oneOf =
 
 const tipStyle = oneOf('INFO', 'WARNING', 'CAUTION')
 const searchStatus = oneOf('WIP', 'FINISHED', 'FAILED')
-/** 旧归档没有模型字段，按 DeepSeek V4 Pro 读取；服务商支持 deepseek / zhipu / bailian。 */
+/** 旧归档没有模型字段，按 DeepSeek V4 Pro 读取；服务商支持 deepseek / zhipu / bailian / kimi。 */
 const modelProvider: Read<ModelProvider> = (value) =>
-  value === undefined ? DEFAULT_MODEL_PROVIDER : oneOf('deepseek', 'zhipu', 'bailian')(value)
+  value === undefined
+    ? DEFAULT_MODEL_PROVIDER
+    : oneOf('deepseek', 'zhipu', 'bailian', 'kimi')(value)
 const modelName: Read<string> = (value) => (value === undefined ? DEFAULT_MODEL : string(value))
 const toolMetadata = (item: Record<string, unknown>) => ({
   ...('stage_id' in item ? { stage_id: count(item.stage_id) } : {}),

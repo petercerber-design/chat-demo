@@ -133,7 +133,7 @@ export const en = {
     'Switch models from the bottom-right of the input box. New chats use the most recently selected model; saved chats keep their own.',
   settingsModelMaxTokens: 'Max output tokens',
   settingsModelMaxTokensDescription:
-    'Maximum number of tokens generated per request (1–1000000). Defaults to the model output ceiling ({max}); models from the same provider share one value. Current: {models}.',
+    'Maximum number of tokens generated per request (1–1048576). Defaults to the model output ceiling ({max}); models from the same provider share one value. Current: {models}.',
   settingsModelAutoContinue: 'Auto-continue',
   settingsModelAutoContinueDescription:
     'When an answer is cut off by the output limit (Zhipu GLM also stops early at about 24.8K output tokens, and answers with search / link reading can be cut off too), resend the request with the content generated so far, as if clicking "Continue" automatically. How many times it continues is decided by completion: it keeps going until the answer is no longer truncated, a continuation adds no real content, or the model output ceiling is reached. Refusals and template responses are not continued.',
@@ -141,7 +141,7 @@ export const en = {
   settingsModelAutoContinueOff: 'Off',
   settingsModelTemperature: 'Temperature',
   settingsModelTemperatureDescription:
-    'Sampling temperature for Zhipu GLM-5.4 / GLM-5.3 / GLM-5.3-Flash (0–1, default 0.2). Lower is more stable, higher is more varied. Zhipu models only.',
+    'Sampling temperature for Zhipu GLM-5.4 / GLM-5.3 / GLM-5.3-Flash (0–1, default 0.2). Lower is more stable, higher is more varied. Zhipu models only; Kimi uses fixed sampling and ignores this value.',
   settingsModelZhipuParseTool: 'File parser',
   settingsModelZhipuParseToolDescription:
     'Zhipu asynchronous file parser used for attachments. Prime bills per page (¥0.12/page) and handles complex layouts and mixed text and images; Expert bills per page (¥0.012/page) and supports PDF only; Lite is currently free, parses quickly, and returns plain text only. Defaults to Lite.',
@@ -150,7 +150,7 @@ export const en = {
   settingsModelZhipuParseToolLite: 'Lite (free)',
   settingsModelReasoningEffort: 'Reasoning effort',
   settingsModelReasoningEffortDescription:
-    'Thinking effort: max for deep reasoning, high for enhanced reasoning. Applies to DeepSeek output_config and Zhipu reasoning_effort.',
+    'Thinking effort: max for deep reasoning, high for enhanced reasoning. Applies to DeepSeek / Bailian output_config and Zhipu / Kimi reasoning_effort. Kimi K3.1 Pro always thinks and cannot be turned off.',
   settingsModelReasoningEffortMax: 'max (deep reasoning)',
   settingsModelReasoningEffortHigh: 'high (enhanced reasoning)',
   settingsModelSearchCount: 'Result count',
@@ -260,6 +260,8 @@ export const en = {
   apiKeyZhipuPlaceholder: 'Enter Zhipu API Key',
   apiKeyBailianStart: 'Enter a Bailian API Key to get started (created in the Beijing region)',
   apiKeyBailianPlaceholder: 'Enter Bailian API Key (starts with sk-)',
+  apiKeyKimiStart: 'Enter a Kimi API Key to get started (created on the Kimi China platform)',
+  apiKeyKimiPlaceholder: 'Enter Kimi API Key (starts with sk-)',
   apiKeyVerifying: 'Verifying...',
   confirm: 'Confirm',
   apiKeyInvalid: 'Invalid API Key. Please check it and try again.',

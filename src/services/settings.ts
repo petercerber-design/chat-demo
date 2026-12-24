@@ -8,7 +8,7 @@ export type Locale = 'zh-CN' | 'en-US'
 /** 主题偏好；默认跟随系统 */
 export type ThemePreference = 'light' | 'dark' | 'system'
 
-/** 本机设置，存 localStorage：三家服务商的 API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
+/** 本机设置，存 localStorage：四家服务商的 API Key、语言、主题、位置、朗读音色、深度思考与智能搜索开关、侧边栏收起状态 */
 type Settings = {
   /** DeepSeek API Key，语音功能也使用它 */
   apiKey: string | null
@@ -16,6 +16,8 @@ type Settings = {
   zhipuApiKey: string | null
   /** 百炼（阿里云）API Key：需为华北2（北京）地域创建 */
   bailianApiKey: string | null
+  /** Kimi（月之暗面）API Key：需在国内站 platform.kimi.com 创建 */
+  kimiApiKey: string | null
   locale: Locale
   themePreference: ThemePreference
   location: UserLocation | null
@@ -29,6 +31,7 @@ const KEYS = {
   apiKey: 'chat-demo:api-key',
   zhipuApiKey: 'chat-demo:zhipu-api-key',
   bailianApiKey: 'chat-demo:bailian-api-key',
+  kimiApiKey: 'chat-demo:kimi-api-key',
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   themePreference: 'chat-demo:theme-preference',
@@ -99,6 +102,7 @@ export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
   zhipuApiKey: read(KEYS.zhipuApiKey),
   bailianApiKey: read(KEYS.bailianApiKey),
+  kimiApiKey: read(KEYS.kimiApiKey),
   locale: initialLocale(),
   location: initialLocation(),
   themePreference: initialThemePreference(),
@@ -129,33 +133,27 @@ export const setTtsVoice = (ttsVoice: TtsVoice) => {
   useSettings.setState({ ttsVoice })
 }
 
-/** 按服务商读取 API Key；语音等 DeepSeek 专有能力固定使用 DeepSeek Key。 */
-export const getProviderApiKey = (
-  state: Pick<Settings, 'apiKey' | 'zhipuApiKey' | 'bailianApiKey'>,
-  provider: ModelProvider
-): string | null => {
-  if (provider === 'zhipu') {
-    return state.zhipuApiKey
-  }
-  if (provider === 'bailian') {
-    return state.bailianApiKey
-  }
-  return state.apiKey
+/** 各服务商的 API Key 在设置里的字段名：查表避免新增服务商时静默回落到 DeepSeek Key */
+const API_KEY_FIELDS: Record<
+  ModelProvider,
+  'apiKey' | 'zhipuApiKey' | 'bailianApiKey' | 'kimiApiKey'
+> = {
+  deepseek: 'apiKey',
+  zhipu: 'zhipuApiKey',
+  bailian: 'bailianApiKey',
+  kimi: 'kimiApiKey',
 }
 
+/** 按服务商读取 API Key；语音等 DeepSeek 专有能力固定使用 DeepSeek Key。 */
+export const getProviderApiKey = (
+  state: Pick<Settings, 'apiKey' | 'zhipuApiKey' | 'bailianApiKey' | 'kimiApiKey'>,
+  provider: ModelProvider
+): string | null => state[API_KEY_FIELDS[provider]]
+
 export const setApiKey = (provider: ModelProvider, apiKey: string | null) => {
-  if (provider === 'zhipu') {
-    write(KEYS.zhipuApiKey, apiKey)
-    useSettings.setState({ zhipuApiKey: apiKey })
-    return
-  }
-  if (provider === 'bailian') {
-    write(KEYS.bailianApiKey, apiKey)
-    useSettings.setState({ bailianApiKey: apiKey })
-    return
-  }
-  write(KEYS.apiKey, apiKey)
-  useSettings.setState({ apiKey })
+  const field = API_KEY_FIELDS[provider]
+  write(KEYS[field], apiKey)
+  useSettings.setState({ [field]: apiKey } as Pick<Settings, typeof field>)
 }
 
 export const setThinking = (thinking: boolean) => {

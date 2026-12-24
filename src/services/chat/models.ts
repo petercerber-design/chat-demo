@@ -1,8 +1,8 @@
 import type { ChatModel } from '../api/types.js'
-import { isBailianModel, isZhipuModel, ZHIPU_MODEL } from '../api/types.js'
+import { isBailianModel, isKimiModel, isZhipuModel, KIMI_MODEL, ZHIPU_MODEL } from '../api/types.js'
 
-/** 模型服务商：DeepSeek 与百炼（Anthropic 兼容接口）、智谱（OpenAI 兼容接口）。 */
-export type ModelProvider = 'deepseek' | 'zhipu' | 'bailian'
+/** 模型服务商：DeepSeek 与百炼（Anthropic 兼容接口）、智谱与 Kimi（OpenAI 兼容接口）。 */
+export type ModelProvider = 'deepseek' | 'zhipu' | 'bailian' | 'kimi'
 
 /** 没有记录模型的旧会话按 DeepSeek V4 Pro 处理。 */
 export const DEFAULT_MODEL: ChatModel = 'deepseek-v4-pro'
@@ -18,6 +18,7 @@ export type ModelOption = {
  * 可选模型及所属服务商，顺序即模型切换菜单的顺序。
  * 智谱接入 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash；GLM-5.3-FlashX 已下线，旧会话仍按原模型继续请求。
  * 百炼接入 Qwen4-Max / Qwen3.8-Max / Qwen3.8-Flash（华北2·北京，Anthropic 兼容接口）。
+ * Kimi 接入 Kimi K3.1 Pro（OpenAI 兼容的 Chat Completions 接口，始终开启思考）。
  */
 export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-flash' },
@@ -28,6 +29,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'bailian', providerName: '百炼', model: 'qwen4-max' },
   { provider: 'bailian', providerName: '百炼', model: 'qwen3.8-max' },
   { provider: 'bailian', providerName: '百炼', model: 'qwen3.8-flash' },
+  { provider: 'kimi', providerName: 'Kimi', model: KIMI_MODEL },
 ]
 
 const CHAT_MODELS: readonly string[] = MODEL_OPTIONS.map((option) => option.model)
@@ -36,6 +38,7 @@ export const MODEL_PROVIDER_NAMES: Record<ModelProvider, string> = {
   deepseek: 'DeepSeek',
   zhipu: '智谱',
   bailian: '百炼',
+  kimi: 'Kimi',
 }
 
 export const isChatModel = (value: unknown): value is ChatModel =>
@@ -47,7 +50,13 @@ export const isChatModel = (value: unknown): value is ChatModel =>
  */
 export const providerOf = (model: ChatModel): ModelProvider =>
   MODEL_OPTIONS.find((option) => option.model === model)?.provider ??
-  (isZhipuModel(model) ? 'zhipu' : isBailianModel(model) ? 'bailian' : DEFAULT_MODEL_PROVIDER)
+  (isZhipuModel(model)
+    ? 'zhipu'
+    : isBailianModel(model)
+      ? 'bailian'
+      : isKimiModel(model)
+        ? 'kimi'
+        : DEFAULT_MODEL_PROVIDER)
 
 /** 旧会话缺省按 DeepSeek V4 Pro 处理。 */
 export const getSessionModel = (session: { model?: ChatModel }): ChatModel =>

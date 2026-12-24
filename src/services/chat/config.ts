@@ -28,13 +28,13 @@ export type ModelConfig = {
    * 默认取模型自身的最大输出，见 DEFAULT_MAX_TOKENS。
    */
   maxTokens: Record<ChatModel, number>
-  /** 采样温度（0–1，默认 0.2）：智谱 GLM 与百炼非思考模式使用；DeepSeek 与百炼思考模式不使用 */
+  /** 采样温度（0–1，默认 0.2）：智谱 GLM 与百炼非思考模式使用；DeepSeek、百炼思考模式与 Kimi 不使用 */
   temperature: number
   /** 输出被截断时自动续写（相当于自动点击「继续生成」），默认开启；续写次数按完成度自动决定 */
   autoContinue: boolean
   /** 智谱异步文件解析使用的服务：prime 高精度、expert 面向 PDF、lite 免费（默认） */
   zhipuParseTool: ZhipuParseTool
-  /** 推理程度：DeepSeek 的 output_config.effort、百炼的 output_config.effort（max→xhigh）与智谱的 reasoning_effort 共用 */
+  /** 推理程度：DeepSeek 与百炼的 output_config.effort（百炼 max→xhigh）、智谱与 Kimi 的 reasoning_effort 共用 */
   reasoningEffort: ReasoningEffort
   /** DeepSeek Search API 每次搜索返回的结果条数（1–50） */
   searchCount: number
@@ -87,7 +87,8 @@ const LEGACY_KEYS = [
 
 /** 数值参数的取值范围，读设置和写设置时统一夹取，避免手改 localStorage 写出越界值。 */
 export const MODEL_CONFIG_LIMITS = {
-  maxTokens: { min: 1, max: 1_000_000 },
+  /** 输出上限的输入范围：取各服务商里最大的单次输出上限（Kimi K3.1 Pro 1,048,576） */
+  maxTokens: { min: 1, max: 1_048_576 },
   temperature: { min: 0, max: 1 },
   searchCount: SEARCH_COUNT_LIMITS,
   searchMaxRounds: { min: 1, max: 100 },

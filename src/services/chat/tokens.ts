@@ -151,6 +151,21 @@ export const MODEL_INFO: Record<ChatModel, ModelInfo> = {
     cachedInputPerMillion: 0.1,
     outputPerMillion: 2.7,
   },
+  /**
+   * Kimi（月之暗面）K3.1 Pro 价格（Kimi API 开放平台，人民币 / 每百万 tokens）：
+   * 输入（缓存未命中）¥13、缓存命中 ¥1.3、输出 ¥68（含思考 tokens）；
+   * 上下文缓存写入 5 分钟档 ¥13（与输入同价，与内部「未命中输入 + 缓存写入」的拆法一致）、
+   * 1 小时档 ¥26（本应用不启用 1h 档，成本按 5m 估算）。
+   * 上下文 1,048,576；单次输出默认 131,072、最大 1,048,576（思考与正文共用，见 clampKimiMaxTokens）。
+   */
+  'kimi-k3.1-pro': {
+    contextWindow: M,
+    maxOutputTokens: 128 * K,
+    priceCurrency: 'CNY',
+    inputPerMillion: 13,
+    cachedInputPerMillion: 1.3,
+    outputPerMillion: 68,
+  },
 }
 
 /** 未记录模型的历史回复按默认 DeepSeek V4 Pro 的规格统计 */

@@ -33,7 +33,27 @@ export const BAILIAN_MODEL: BailianModel = 'qwen4-max'
 export const isBailianModel = (value: string): value is BailianModel =>
   (BAILIAN_MODELS as readonly string[]).includes(value)
 
-export type ChatModel = 'deepseek-flash' | 'deepseek-v4-pro' | ZhipuModel | BailianModel
+/**
+ * Kimi（月之暗面）模型：经 OpenAI 兼容的 Chat Completions 接口调用。
+ * kimi-k3.1-pro 始终开启思考（不支持 thinking 参数）、保留式思考始终开启：
+ * 多轮对话与工具往返必须把 reasoning_content 原样回传；上下文 1M，单次输出默认 131,072、最大 1,048,576。
+ */
+export const KIMI_MODELS = ['kimi-k3.1-pro'] as const
+
+export type KimiModel = (typeof KIMI_MODELS)[number]
+
+/** 默认 Kimi 模型：Kimi K3.1 Pro 旗舰模型，1M 上下文 */
+export const KIMI_MODEL: KimiModel = 'kimi-k3.1-pro'
+
+export const isKimiModel = (value: string): value is KimiModel =>
+  (KIMI_MODELS as readonly string[]).includes(value)
+
+export type ChatModel =
+  | 'deepseek-flash'
+  | 'deepseek-v4-pro'
+  | ZhipuModel
+  | BailianModel
+  | KimiModel
 
 // ---------- 响应：内容块 ----------
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ApiError, verifyApiKey } from '../../services/api/client.js'
 import { verifyBailianApiKey } from '../../services/api/bailian.js'
+import { verifyKimiApiKey } from '../../services/api/kimi.js'
 import { verifyZhipuApiKey } from '../../services/api/zhipu.js'
 import { classifyApiError } from '../../services/api/errors.js'
 import { setApiKey } from '../../services/settings.js'
@@ -12,6 +13,7 @@ const VERIFY: Record<ModelProvider, (apiKey: string) => Promise<void>> = {
   deepseek: (apiKey) => verifyApiKey(apiKey),
   zhipu: (apiKey) => verifyZhipuApiKey(apiKey),
   bailian: (apiKey) => verifyBailianApiKey(apiKey),
+  kimi: (apiKey) => verifyKimiApiKey(apiKey),
 }
 
 /** 输入 API Key 后先调用服务商的校验接口，通过才保存 */

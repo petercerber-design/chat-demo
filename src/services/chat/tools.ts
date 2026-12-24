@@ -2,6 +2,7 @@ import { translate } from '../../i18n/index.js'
 import { getAbortReason } from '../../utils/abort.js'
 import { fetchWeb, searchWeb, type WebSearchApiResult } from '../api/search.js'
 import type { ClientToolDefinition } from '../api/types.js'
+import type { KimiFunctionTool } from '../api/kimi.js'
 import type { ZhipuFunctionTool } from '../api/zhipu.js'
 import type { ClientSearchResult, ClientToolResultPart, ClientToolUsePart } from './types.js'
 
@@ -84,6 +85,31 @@ const ZHIPU_FETCH_TOOL: ZhipuFunctionTool = {
 /** 智谱 OpenAI 兼容接口的工具定义，声明规则与 Anthropic 一致 */
 export const getZhipuTools = (search: boolean): ZhipuFunctionTool[] =>
   search ? [ZHIPU_SEARCH_TOOL, ZHIPU_FETCH_TOOL] : [ZHIPU_FETCH_TOOL]
+
+const KIMI_SEARCH_TOOL: KimiFunctionTool = {
+  type: 'function',
+  function: {
+    name: SEARCH_TOOL_NAME,
+    description: SEARCH_DESCRIPTION,
+    parameters: SEARCH_PARAMETERS,
+  },
+}
+
+const KIMI_FETCH_TOOL: KimiFunctionTool = {
+  type: 'function',
+  function: {
+    name: FETCH_TOOL_NAME,
+    description: FETCH_DESCRIPTION,
+    parameters: FETCH_PARAMETERS,
+  },
+}
+
+/**
+ * Kimi OpenAI 兼容接口的工具定义，与智谱一致；
+ * strict 用服务端默认值（实测本应用的参数 schema 可以正常工作）。
+ */
+export const getKimiTools = (search: boolean): KimiFunctionTool[] =>
+  search ? [KIMI_SEARCH_TOOL, KIMI_FETCH_TOOL] : [KIMI_FETCH_TOOL]
 
 /** 执行工具所需参数：搜索条数、need_content 与提问文本都来自当前设置与本轮提问 */
 export type ClientToolContext = {

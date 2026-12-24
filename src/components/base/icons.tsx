@@ -656,6 +656,24 @@ export const IconQwen = ({ size = 14 }: { size?: number }) => (
   </svg>
 )
 
+/** Kimi（月之暗面）服务商图标：深色圆角方块 + 白色 K */
+export const IconKimi = ({ size = 14 }: { size?: number }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 1024 1024"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    aria-hidden
+    style={{ flexShrink: 0, display: 'block' }}
+  >
+    <rect x="64" y="64" width="896" height="896" rx="224" fill="#0F1014" />
+    <path d="M300 260h96v504h-96z" fill="#FFFFFF" />
+    <path d="M520 500 660 260h112L620 512z" fill="#FFFFFF" />
+    <path d="M430 512h120l170 252H600z" fill="#FFFFFF" />
+  </svg>
+)
+
 /** 向下箭头：滚动到底 */
 export const IconArrowDownOutline16 = () => (
   <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">

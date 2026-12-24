@@ -5,8 +5,10 @@ import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import {
   isBailianModel,
+  isKimiModel,
   isZhipuModel,
   BAILIAN_MODEL,
+  KIMI_MODEL,
   ZHIPU_MODEL,
   type ChatModel,
   type CreateMessageRequest,
@@ -14,6 +16,7 @@ import {
   type MessageUsage,
 } from '../api/types.js'
 import { streamBailianMessage, type BailianMediaBlock } from '../api/bailian.js'
+import { streamKimiMessage } from '../api/kimi.js'
 import { streamZhipuMessage, type ReasoningEffort, type ZhipuMessage } from '../api/zhipu.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
@@ -31,7 +34,7 @@ import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } fro
 import { getModelConfig, setModel, setValidationModeId, useModelConfig } from './config.js'
 import * as db from './db.js'
 import { getSessionModel, getSessionProvider, providerOf, type ModelProvider } from './models.js'
-import { executeClientTool, getClientTools, getZhipuTools } from './tools.js'
+import { executeClientTool, getClientTools, getKimiTools, getZhipuTools } from './tools.js'
 import {
   clearAllDrafts,
   clearDraft,
@@ -72,6 +75,13 @@ import {
   toBailianMessages,
   toBailianTranscript,
 } from './bailian.js'
+import {
+  appendKimiToolMessages,
+  clampKimiMaxTokens,
+  createKimiRequest,
+  toKimiMessages,
+  toKimiTranscript,
+} from './kimi.js'
 import { buildReplyView } from './view.js'
 import {
   buildRevisionInstruction,
@@ -370,8 +380,8 @@ const createReply = (model: ChatModel = getModelConfig().model): AssistantMessag
     role: 'assistant',
     createdAt: Date.now(),
     model,
-    // 智谱 GLM 模型强制开启思考（thinking.type 不能关闭），回复始终带思考过程。
-    thinking: providerOf(model) === 'zhipu' ? true : thinking,
+    // 智谱 GLM 与 Kimi K3.1 Pro 始终开启思考（模型不接受关闭），回复始终带思考过程。
+    thinking: FORCED_THINKING_PROVIDERS.has(providerOf(model)) ? true : thinking,
     search,
     prefix: true,
     status: 'pending',
@@ -1218,6 +1228,50 @@ const prepareFiles = async (
   }
 }
 
+/** 始终开启思考、不能关闭的服务商：智谱 GLM 与 Kimi K3.1 Pro */
+const FORCED_THINKING_PROVIDERS: ReadonlySet<ModelProvider> = new Set<ModelProvider>(['zhipu', 'kimi'])
+
+/**
+ * Kimi 的图片附件以 base64 data URI 内联进请求：
+ * 读取本轮提问与进入上下文的历史轮次的本地原件，先按长边上限缩放再编码；
+ * 读不到原件（导入的历史只有元数据）或读取失败时跳过，该附件不进入本次请求。
+ */
+const collectKimiImages = async (
+  request: Request,
+  signal: AbortSignal
+): Promise<Map<string, string>> => {
+  const files = [
+    ...request.question.files,
+    ...getContextRounds(request.history).flatMap(([user]) => user.files),
+  ]
+  const images = new Map<string, string>()
+  for (const file of files) {
+    if (!file.isImage || images.has(file.id)) {
+      continue
+    }
+    throwIfAborted(signal)
+    try {
+      const blob = await db.loadFile(file.id)
+      if (!blob) {
+        continue
+      }
+      const source = new File([blob], file.name, { type: blob.type || file.mimeType })
+      const image = await resizeUploadImage(source, signal)
+      const data = await blobToBase64(image)
+      if (data) {
+        const type = image.type || file.mimeType || 'image/png'
+        images.set(file.id, `data:${type};base64,${data}`)
+      }
+    } catch {
+      if (signal.aborted) {
+        throw getAbortReason(signal)
+      }
+      // 单个附件读取失败不影响其余附件与提问；该附件不进入本次请求
+    }
+  }
+  return images
+}
+
 /**
  * 百炼的图片 / PDF 附件以 base64 内联进请求：
  * 读取本轮提问与进入上下文的历史轮次的本地原件；图片先按长边上限缩放，PDF 原样 base64。
@@ -1484,11 +1538,13 @@ const streamValidationTurn = async ({
   const provider = providerOf(model)
   const apiKey = getProviderApiKey(useSettings.getState(), provider) ?? ''
   const toolApiKey = getProviderApiKey(useSettings.getState(), 'deepseek') ?? ''
-  /** 该模型的输出上限：按模型分别设置，缺省回落到模型自身的输出上限；百炼再按思考模式上限夹取 */
+  /** 该模型的输出上限：按模型分别设置，缺省回落到模型自身的输出上限；百炼再按思考模式上限夹取，Kimi 按服务端上限夹取 */
   const configuredMaxTokens = config.maxTokens[model] ?? getModelInfo(model).maxOutputTokens
   const maxTokens = isBailianModel(model)
     ? clampBailianMaxTokens(model, configuredMaxTokens, thinking)
-    : configuredMaxTokens
+    : isKimiModel(model)
+      ? clampKimiMaxTokens(configuredMaxTokens)
+      : configuredMaxTokens
   // deepseek-flash 使用服务端联网工具；其余模型改为客户端工具调用
   const useClientTools = model !== 'deepseek-flash'
   const maxToolRounds = useClientTools ? config.searchMaxRounds : 0
@@ -1531,7 +1587,28 @@ const streamValidationTurn = async ({
       const allowTools = round < maxToolRounds && !finalContinue
       const offset = reply.blocks.length
       const events =
-        provider === 'bailian'
+        provider === 'kimi'
+          ? // Kimi：OpenAI 兼容接口，校验线程只回传纯文本与同一模型自己的历史思考
+            (() => {
+              const messages = toKimiTranscript(transcript, model)
+              appendKimiToolMessages(messages, reply.blocks, continuations > 0)
+              if (finalContinue) {
+                messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+              }
+              return streamKimiMessage(
+                apiKey,
+                createKimiRequest({
+                  model: isKimiModel(model) ? model : KIMI_MODEL,
+                  system,
+                  messages,
+                  reasoningEffort,
+                  maxTokens,
+                  tools: allowTools ? getKimiTools(search) : undefined,
+                }),
+                signal
+              )
+            })()
+          : provider === 'bailian'
           ? // 百炼：Anthropic 兼容接口，校验线程只回传纯文本与同一模型自己的历史思考
             (() => {
               const messages = toBailianTranscript(transcript, model)
@@ -2114,6 +2191,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           provider === 'bailian'
             ? await collectBailianMedia(prepared, controller.signal)
             : undefined
+        // Kimi 的图片附件以 data URI 内联：同样读取本地原件，先按长边上限缩放
+        const kimiImages =
+          provider === 'kimi' ? await collectKimiImages(prepared, controller.signal) : undefined
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         const latestReminder = prepared.prefix
           ? prepared.prefix.latestReminder
@@ -2122,7 +2202,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         updateReply(sessionId, reply)
         persist(sessionId)
 
-        // 智谱与百炼不返回生成标题，首轮用本地截取的提问文本填充会话列表。
+        // 智谱、百炼与 Kimi 不返回生成标题，首轮用本地截取的提问文本填充会话列表。
         if (
           provider !== 'deepseek' &&
           titleRequests.has(controller) &&
@@ -2159,12 +2239,14 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               answererIndex >= 0 ? answererIndex : 0
             )
           : reasoningEffort
-        /** 本次请求的输出上限：按模型分别设置，缺省回落到模型自身的输出上限；百炼再按思考模式上限夹取 */
+        /** 本次请求的输出上限：按模型分别设置，缺省回落到模型自身的输出上限；百炼再按思考模式上限夹取，Kimi 按服务端上限夹取 */
         const configuredMaxTokens =
           maxTokensByModel[curModel] ?? getModelInfo(curModel).maxOutputTokens
         const maxTokens = isBailianModel(curModel)
           ? clampBailianMaxTokens(curModel, configuredMaxTokens, initial.thinking ?? false)
-          : configuredMaxTokens
+          : isKimiModel(curModel)
+            ? clampKimiMaxTokens(configuredMaxTokens)
+            : configuredMaxTokens
         // deepseek-flash 仍用服务端联网工具；其他模型改成客户端工具调用：
         // 抓取工具始终声明，搜索工具按智能搜索开关声明，执行体是 DeepSeek Search / Fetch API。
         const useClientTools = curModel !== 'deepseek-flash'
@@ -2188,7 +2270,39 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           // 最后一次续写不再声明工具：催促模型直接给出结论，避免又去检索
           const allowTools = round < maxToolRounds && !finalContinue
           const events =
-            provider === 'bailian'
+            provider === 'kimi'
+              ? // Kimi：OpenAI 兼容接口，图片以 base64 data URI 内联，文档类用 file-extract 抽取的文本
+                (() => {
+                  const messages = toKimiMessages(
+                    prepared.history,
+                    prepared.question,
+                    prepared.prefix,
+                    kimiImages
+                  )
+                  appendKimiToolMessages(
+                    messages,
+                    resendPrefix ? reply.blocks : reply.blocks.slice(replyBlocksOffset),
+                    resendPrefix
+                  )
+                  if (finalContinue) {
+                    // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
+                    messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
+                  }
+                  return streamKimiMessage(
+                    apiKey,
+                    createKimiRequest({
+                      // 会话模型属于 Kimi 时按其发送；旧数据异常时回落到默认 Kimi 模型
+                      model: isKimiModel(curModel) ? curModel : KIMI_MODEL,
+                      system: systemPrompt,
+                      messages,
+                      reasoningEffort: answerReasoningEffort,
+                      maxTokens,
+                      tools: allowTools ? getKimiTools(initial.search ?? false) : undefined,
+                    }),
+                    controller.signal
+                  )
+                })()
+              : provider === 'bailian'
               ? // 百炼：Anthropic 兼容接口，图片 / PDF 以 base64 内联，其余附件用解析文本
                 (() => {
                   const messages = toBailianMessages(

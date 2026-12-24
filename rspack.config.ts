@@ -40,6 +40,19 @@ const bailianDevProxy = [
   },
 ]
 
+/** Kimi OpenAI 兼容接口的默认地址（Kimi API 开放平台国内站；单轮输出上限 1,048,576） */
+const KIMI_API_ORIGIN = 'https://api.moonshot.cn/v1'
+/** Kimi 不返回 CORS 头（OPTIONS 预检 404），浏览器无法直接请求：开发服务器把 /kimi-api 代理到 api.moonshot.cn */
+const KIMI_DEV_PROXY_PATH = '/kimi-api'
+const kimiDevProxy = [
+  {
+    context: [KIMI_DEV_PROXY_PATH],
+    target: 'https://api.moonshot.cn',
+    changeOrigin: true,
+    pathRewrite: { '^/kimi-api': '/v1' },
+  },
+]
+
 const cssLoader = {
   loader: 'builtin:lightningcss-loader',
   options: { targets },
@@ -52,6 +65,8 @@ type ConfigOptions = {
   zhipuApiOrigin?: string
   /** 百炼 Anthropic 兼容接口的地址（以 /apps/anthropic 结尾），注入为 __BAILIAN_API_ORIGIN__ */
   bailianApiOrigin?: string
+  /** Kimi OpenAI 兼容接口的地址（以 /v1 结尾），注入为 __KIMI_API_ORIGIN__ */
+  kimiApiOrigin?: string
   /** 开发服务器配置，支持本地接口代理 */
   devServer?: Configuration['devServer']
 }
@@ -61,6 +76,7 @@ export const createConfig = ({
   apiOrigin = 'https://api.deepseek.com',
   zhipuApiOrigin = dev ? ZHIPU_DEV_PROXY_PATH : ZHIPU_API_ORIGIN,
   bailianApiOrigin = dev ? BAILIAN_DEV_PROXY_PATH : BAILIAN_API_ORIGIN,
+  kimiApiOrigin = dev ? KIMI_DEV_PROXY_PATH : KIMI_API_ORIGIN,
   devServer,
 }: ConfigOptions = {}): Configuration => ({
   mode: dev ? 'development' : 'production',
@@ -126,6 +142,7 @@ export const createConfig = ({
       __API_ORIGIN__: JSON.stringify(apiOrigin),
       __ZHIPU_API_ORIGIN__: JSON.stringify(zhipuApiOrigin),
       __BAILIAN_API_ORIGIN__: JSON.stringify(bailianApiOrigin),
+      __KIMI_API_ORIGIN__: JSON.stringify(kimiApiOrigin),
     }),
     new rspack.CopyRspackPlugin({
       patterns: [{ from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' }],
@@ -134,8 +151,8 @@ export const createConfig = ({
   performance: { hints: false },
   devServer: {
     port: 8637,
-    // 智谱与百炼的对话接口都不支持浏览器直连，开发时统一经开发服务器转发
-    proxy: [...zhipuDevProxy, ...bailianDevProxy],
+    // 智谱、百炼与 Kimi 的对话接口都不支持浏览器直连，开发时统一经开发服务器转发
+    proxy: [...zhipuDevProxy, ...bailianDevProxy, ...kimiDevProxy],
     /**
      * 开发服务器按扩展名推断 Content-Type 时没有 .ico 的映射，图标会以无类型响应返回；
      * 这里补上标准类型，避免部分浏览器拒绝加载。
