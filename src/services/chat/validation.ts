@@ -1,4 +1,5 @@
 import type { ChatModel } from '../api/types.js'
+import type { ReasoningEffort } from '../api/zhipu.js'
 import { isChatModel } from './models.js'
 
 /**
@@ -12,6 +13,8 @@ export type ValidationMode = {
   name: string
   /** 第一个模型作答，其余模型按顺序校验（至少两个模型） */
   models: ChatModel[]
+  /** 每个模型的推理程度，与 models 按下标一一对应；默认 max */
+  reasoningEfforts: ReasoningEffort[]
   /** 最大校验轮数：每轮执行一次校验，校验模型按列表顺序循环 */
   maxRounds: number
 }
@@ -26,6 +29,22 @@ export const VALIDATION_MODE_LIMITS = {
 /** 默认校验轮数 */
 export const DEFAULT_VALIDATION_ROUNDS = 3
 
+/** 校验模式中每个模型默认的推理程度 */
+export const DEFAULT_VALIDATION_REASONING_EFFORT: ReasoningEffort = 'max'
+
+const isReasoningEffort = (value: unknown): value is ReasoningEffort =>
+  value === 'max' || value === 'high'
+
+/** 单个推理程度：缺失或非法时回落到默认 max */
+export const normalizeValidationReasoningEffort = (value: unknown): ReasoningEffort =>
+  isReasoningEffort(value) ? value : DEFAULT_VALIDATION_REASONING_EFFORT
+
+/** 读取校验模式中某个模型的推理程度，缺失或非法时回落到默认 max */
+export const getValidationReasoningEffort = (
+  mode: Pick<ValidationMode, 'reasoningEfforts'>,
+  index: number
+): ReasoningEffort => normalizeValidationReasoningEffort(mode.reasoningEfforts?.[index])
+
 /**
  * 默认校验提示词：追加在系统提示词之后，由所有校验模式共用。
  * 不引入新的身份，只扩展系统提示词中的数学标准；
@@ -33,6 +52,25 @@ export const DEFAULT_VALIDATION_ROUNDS = 3
  * 它自己的历史校验意见作为 assistant 消息保留；回答模型的思考与工具细节不进入校验请求。
  */
 export const DEFAULT_VALIDATION_PROMPT = `The following review rules extend the standards above; they do not replace them or change your role.
+
+When the user asks you to check an answer, the user message contains the current question and another model's answer. The first user message may also include earlier conversation turns under "Earlier conversation (already checked and passed; context only)"; those earlier turns have already been checked and passed, so do not re-check or criticize them. Use them only as context for the current question; if the current answer contradicts them, report that as a problem with the current answer, but do not re-check the earlier turns themselves. Check only the answer to the current question against the standards above; do not answer the question yourself or replace the answer with a new one. Later user messages may contain new versions of the same answer; your earlier assistant replies are your previous review opinions. Use them only to see what changed. The answering model may have used search, link-reading, or other tools whose results are not shown here; do not assume an answer lacks support merely because tool results are absent. The answering model's thinking is never shown; judge only the visible answer text.
+
+Check definitions, hypotheses, conclusions, proofs, counterexamples, notation, and completeness. If the answer was revised, focus on whether the latest version actually fixed the reported problems, kept what was correct, and introduced no new errors or inconsistencies. A missing fix and a wrong fix both count as failures.
+
+Stop conditions: if you find a decisive error — one that makes the answer wrong, incomplete, or unusable as it is — stop immediately, report it briefly, and end with VERDICT: FAIL right away; do not keep checking the rest of the answer. Otherwise, stop as soon as you can decide PASS or FAIL. Report only the most serious problems, at most 3. Do not re-check parts you have already checked or repeat problems you already reported in an earlier round; focus only on what is new or still unresolved.
+
+Reply in the same language as the question. Briefly list the concrete problems and how to fix them; if there are none, say so. Then end with exactly one of these lines, on its own line:
+
+VERDICT: PASS
+VERDICT: FAIL
+
+Use VERDICT: PASS only when the answer is correct, complete, and can be delivered as it is.`
+
+/**
+ * 上一版默认校验提示词：只用于把已保存的旧默认值迁移到当前默认提示词，
+ * 用户改过的提示词保持原样。
+ */
+export const PREVIOUS_DEFAULT_VALIDATION_PROMPT = `The following review rules extend the standards above; they do not replace them or change your role.
 
 When the user asks you to check an answer, the user message contains the current question and another model's answer. The first user message may also include earlier conversation turns under "Earlier conversation (already checked and passed; context only)"; those earlier turns have already been checked and passed, so do not re-check or criticize them. Use them only as context for the current question; if the current answer contradicts them, report that as a problem with the current answer, but do not re-check the earlier turns themselves. Check only the answer to the current question against the standards above; do not answer the question yourself or replace the answer with a new one. Later user messages may contain new versions of the same answer; your earlier assistant replies are your previous review opinions. Use them only to see what changed. The answering model may have used search, link-reading, or other tools whose results are not shown here; do not assume an answer lacks support merely because tool results are absent. The answering model's thinking is never shown; judge only the visible answer text.
 
@@ -70,6 +108,41 @@ VERDICT: PASS
 VERDICT: FAIL
 
 Use VERDICT: PASS only when the answer is correct, complete, and can be delivered as it is.`
+
+/** 更早版本的默认校验提示词：仅用于迁移，不再直接使用。 */
+const EARLY_DEFAULT_VALIDATION_PROMPT = `You are a strict reviewer of the latest answer (the last assistant message). Judge only that answer's final text, never the thinking or reasoning process, and treat earlier messages as context only. Check the latest answer against the latest user question for correctness, logical consistency, completeness, and clarity. Reply in the same language as the question. Briefly list the concrete problems and how to fix them. Then end with exactly one of these lines, on its own line:
+
+VERDICT: PASS
+VERDICT: FAIL
+
+Use VERDICT: PASS only when the answer is correct, complete, and can be delivered as it is.`
+
+/** 最早版本的默认校验提示词：仅用于迁移，不再直接使用。 */
+const EARLIEST_DEFAULT_VALIDATION_PROMPT = `You are a strict reviewer of the answer above. Judge only the final answer text, never the thinking or reasoning process. Check the answer against the question for correctness, logical consistency, completeness, and clarity. Reply in the same language as the question. Briefly list the concrete problems and how to fix them. Then end with exactly one of these lines, on its own line:
+
+VERDICT: PASS
+VERDICT: FAIL
+
+Use VERDICT: PASS only when the answer is correct, complete, and can be delivered as it is.`
+
+/** 所有历史版本的内置默认校验提示词 */
+const OUTDATED_DEFAULT_VALIDATION_PROMPTS = [
+  PREVIOUS_DEFAULT_VALIDATION_PROMPT,
+  LEGACY_DEFAULT_VALIDATION_PROMPT,
+  EARLY_DEFAULT_VALIDATION_PROMPT,
+  EARLIEST_DEFAULT_VALIDATION_PROMPT,
+] as const
+
+const normalizePromptText = (prompt: string) => prompt.replace(/\s+/g, ' ').trim()
+
+/**
+ * 已保存的校验提示词是否还是旧版内置默认值（任意历史版本的内置默认值）。
+ * 只用于把未修改过的旧默认提示词迁移到当前默认提示词，用户改过的保持原样。
+ */
+export const isOutdatedDefaultValidationPrompt = (prompt: string): boolean => {
+  const text = normalizePromptText(prompt)
+  return OUTDATED_DEFAULT_VALIDATION_PROMPTS.some((item) => normalizePromptText(item) === text)
+}
 
 const fallbackPrompt = (prompt: string) => prompt.trim() || DEFAULT_VALIDATION_PROMPT
 
@@ -162,6 +235,8 @@ export const normalizeValidationModes = (value: unknown): ValidationMode[] => {
       continue
     }
     const rounds = typeof item.maxRounds === 'number' ? item.maxRounds : DEFAULT_VALIDATION_ROUNDS
+    /** 每个模型各自的推理程度：旧数据没有该字段时全部用默认 max */
+    const efforts = Array.isArray(item.reasoningEfforts) ? item.reasoningEfforts : []
     modes.push({
       id,
       name:
@@ -169,6 +244,9 @@ export const normalizeValidationModes = (value: unknown): ValidationMode[] => {
           ? item.name.trim()
           : `校验模式 ${modes.length + 1}`,
       models,
+      reasoningEfforts: models.map((_, index) =>
+        normalizeValidationReasoningEffort(efforts[index])
+      ),
       maxRounds: clampNumber(
         Number.isFinite(rounds) ? rounds : DEFAULT_VALIDATION_ROUNDS,
         VALIDATION_MODE_LIMITS.maxRounds.min,

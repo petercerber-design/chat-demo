@@ -641,7 +641,8 @@
 }
 
 .validationModelRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 96px auto;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -655,11 +656,11 @@
   line-height: 18px;
 }
 
-.validationModelSelect {
-  flex: 1 1 auto;
+.validationModelSelect,
+.validationEffortSelect {
   justify-content: space-between;
+  width: 100%;
   min-width: 0;
-  max-width: 260px;
 }
 
 .validationActions {
@@ -689,6 +690,7 @@
   }
 
   .validationModelRow {
+    display: flex;
     flex-wrap: wrap;
   }
 
@@ -698,7 +700,12 @@
 
   .validationModelSelect {
     flex: 1 1 100%;
-    max-width: none;
+    width: auto;
+  }
+
+  .validationEffortSelect {
+    flex: 1 1 auto;
+    width: auto;
   }
 
   .nameInput {

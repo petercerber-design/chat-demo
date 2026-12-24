@@ -8,9 +8,11 @@ import { MODEL_INFO } from './tokens.js'
 import { isChatModel } from './models.js'
 import {
   DEFAULT_VALIDATION_PROMPT,
+  DEFAULT_VALIDATION_REASONING_EFFORT,
   DEFAULT_VALIDATION_ROUNDS,
-  LEGACY_DEFAULT_VALIDATION_PROMPT,
+  isOutdatedDefaultValidationPrompt,
   normalizeValidationModes,
+  normalizeValidationReasoningEffort,
   VALIDATION_MODE_LIMITS,
   type ValidationMode,
 } from './validation.js'
@@ -198,11 +200,16 @@ const readSavedDefaults = (): Partial<ModelConfig> => {
   }
 }
 
-/** 内置默认值叠加用户保存的默认设置 */
-export const getDefaultConfig = (): ModelConfig => ({
-  ...DEFAULT_MODEL_CONFIG,
-  ...readSavedDefaults(),
-})
+/**
+ * 内置默认值叠加用户保存的默认设置。
+ * 保存的默认设置里若仍是旧版内置校验提示词，改用当前内置默认提示词。
+ */
+export const getDefaultConfig = (): ModelConfig => {
+  const config: ModelConfig = { ...DEFAULT_MODEL_CONFIG, ...readSavedDefaults() }
+  return isOutdatedDefaultValidationPrompt(config.validationPrompt)
+    ? { ...config, validationPrompt: DEFAULT_VALIDATION_PROMPT }
+    : config
+}
 
 /** 未保存过或存了非法值时使用默认值，越界值夹到范围内 */
 const initialNumber = (key: string, fallback: number, limits: Limits): number => {
@@ -305,6 +312,11 @@ const initialSystemPrompt = (): string =>
 const initialValidationPrompt = (): string => {
   const saved = read(KEYS.validationPrompt)
   if (saved !== null) {
+    // 保存的还是旧版内置默认提示词：换成当前内置默认提示词；用户改过的提示词保持原样
+    if (isOutdatedDefaultValidationPrompt(saved)) {
+      write(KEYS.validationPrompt, DEFAULT_VALIDATION_PROMPT)
+      return DEFAULT_VALIDATION_PROMPT
+    }
     return saved
   }
   let legacyPrompt: string | null = null
@@ -315,7 +327,7 @@ const initialValidationPrompt = (): string => {
         if (item !== null && typeof item === 'object') {
           const prompt = (item as { prompt?: unknown }).prompt
           if (typeof prompt === 'string' && prompt.trim()) {
-            if (prompt !== LEGACY_DEFAULT_VALIDATION_PROMPT) {
+            if (!isOutdatedDefaultValidationPrompt(prompt)) {
               legacyPrompt = prompt
               break
             }
@@ -328,7 +340,7 @@ const initialValidationPrompt = (): string => {
     // 旧数据无法解析时直接使用默认值
   }
   const prompt =
-    legacyPrompt && legacyPrompt !== LEGACY_DEFAULT_VALIDATION_PROMPT
+    legacyPrompt && !isOutdatedDefaultValidationPrompt(legacyPrompt)
       ? legacyPrompt
       : getDefaultConfig().validationPrompt
   write(KEYS.validationPrompt, prompt)
@@ -391,12 +403,15 @@ export const useModelConfig = create<ModelConfig>(() => {
   }
 })
 
-/** 请求与缓存实际使用的参数：系统提示词留空时回落到内置默认值 */
+/** 请求与缓存实际使用的参数：系统提示词留空时回落到内置默认值；旧版默认校验提示词回落到当前默认值 */
 export const getModelConfig = (): ModelConfig => {
   const config = useModelConfig.getState()
-  return config.systemPrompt.trim()
+  const next = config.systemPrompt.trim()
     ? config
     : { ...config, systemPrompt: DEFAULT_MODEL_CONFIG.systemPrompt }
+  return isOutdatedDefaultValidationPrompt(next.validationPrompt)
+    ? { ...next, validationPrompt: DEFAULT_VALIDATION_PROMPT }
+    : next
 }
 
 export const setModel = (model: ChatModel) => {
@@ -513,6 +528,7 @@ export const addValidationMode = (): string => {
     id: createId(),
     name: translate('settingsValidationDefaultName', { index: validationModes.length + 1 }),
     models: [answerer, validator],
+    reasoningEfforts: [DEFAULT_VALIDATION_REASONING_EFFORT, DEFAULT_VALIDATION_REASONING_EFFORT],
     maxRounds: DEFAULT_VALIDATION_ROUNDS,
   }
   saveValidationModes([...validationModes, mode])
@@ -529,11 +545,16 @@ export const updateValidationMode = (
       return mode
     }
     const next = update(mode)
+    const models = next.models.slice(0, VALIDATION_MODE_LIMITS.models.max)
     return {
       ...next,
       id,
       name: next.name.slice(0, 60),
-      models: next.models.slice(0, VALIDATION_MODE_LIMITS.models.max),
+      models,
+      // 推理程度与模型逐行对齐：增删模型或旧数据缺字段时补齐默认 max
+      reasoningEfforts: models.map((_, index) =>
+        normalizeValidationReasoningEffort(next.reasoningEfforts?.[index])
+      ),
       maxRounds: clamp(next.maxRounds, VALIDATION_MODE_LIMITS.maxRounds),
     }
   })

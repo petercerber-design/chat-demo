@@ -10,7 +10,7 @@ import {
   type MessageParam,
   type MessageUsage,
 } from '../api/types.js'
-import { streamZhipuMessage, type ZhipuMessage } from '../api/zhipu.js'
+import { streamZhipuMessage, type ReasoningEffort, type ZhipuMessage } from '../api/zhipu.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
   cancelUpload,
@@ -65,6 +65,7 @@ import {
   buildValidationRequest,
   buildValidationSystemPrompt,
   findValidationMode,
+  getValidationReasoningEffort,
   parseValidationVerdict,
   VALIDATION_MODE_LIMITS,
   type ValidationMode,
@@ -1378,6 +1379,7 @@ const streamValidationTurn = async ({
   question,
   thinking,
   search,
+  reasoningEffort,
   signal,
   onText,
   onThinking,
@@ -1392,6 +1394,8 @@ const streamValidationTurn = async ({
   thinking: boolean
   /** 与作答模型一致的智能搜索开关 */
   search: boolean
+  /** 该模型本步骤使用的推理程度：校验模式下按模型单独设置，缺省用全局设置 */
+  reasoningEffort: ReasoningEffort
   signal: AbortSignal
   /** 正文增量（已累计的正文），用于过程记录与回答的流式展示 */
   onText?: (text: string) => void
@@ -1461,7 +1465,7 @@ const streamValidationTurn = async ({
                   system,
                   messages,
                   temperature: config.temperature,
-                  reasoningEffort: config.reasoningEffort,
+                  reasoningEffort,
                   maxTokens,
                   tools: allowTools ? getZhipuTools(search) : undefined,
                 }),
@@ -1483,7 +1487,7 @@ const streamValidationTurn = async ({
                   messages,
                   thinking: { type: thinking ? 'enabled' : 'disabled' },
                   safety_check: { level: config.safetyCheckLevel },
-                  output_config: { effort: config.reasoningEffort },
+                  output_config: { effort: reasoningEffort },
                   tools:
                     model === 'deepseek-flash'
                       ? serverTools(search)
@@ -1618,8 +1622,15 @@ const runValidation = async ({
   const search = reply.search ?? settings.search
   // 没有 API Key 的校验模型跳过，避免整轮校验因缺少 Key 失败
   const validators = mode.models
+    .map((model, index) => ({ model, reasoningEffort: getValidationReasoningEffort(mode, index) }))
     .slice(1)
-    .filter((model) => Boolean(getProviderApiKey(settings, providerOf(model))))
+    .filter(({ model }) => Boolean(getProviderApiKey(settings, providerOf(model))))
+  /** 作答模型的推理程度：取它在模式模型列表中所在一行的设置 */
+  const answererIndex = mode.models.indexOf(answerer)
+  const answererReasoningEffort = getValidationReasoningEffort(
+    mode,
+    answererIndex >= 0 ? answererIndex : 0
+  )
   let answer = (buildReplyView(reply, false).answer?.text ?? getReplyText(reply)).trim()
   if (!answer || validators.length === 0) {
     return reply
@@ -1772,6 +1783,8 @@ const runValidation = async ({
     turn: Omit<ValidationTurn, 'createdAt'>,
     request: {
       model: ChatModel
+      /** 该模型本步骤使用的推理程度：校验模式下按模型单独设置 */
+      reasoningEffort: ReasoningEffort
       system: string
       transcript: PlainMessage[]
       /** 修改回答时同时更新主回答的正文 */
@@ -1790,6 +1803,7 @@ const runValidation = async ({
         question: questionText,
         thinking,
         search,
+        reasoningEffort: request.reasoningEffort,
         signal,
         onText: scheduleText,
         onThinking: scheduleThinking,
@@ -1830,6 +1844,7 @@ const runValidation = async ({
       { round, model: answerer, kind: 'answer', thinking: '', text: '' },
       {
         model: answerer,
+        reasoningEffort: answererReasoningEffort,
         system: buildRevisionSystemPrompt(config.systemPrompt),
         transcript: [...answerMessages, { role: 'user', content: instruction }],
         updateAnswer: true,
@@ -1863,13 +1878,14 @@ const runValidation = async ({
     while (round <= maxRounds) {
       const validator = validators[validatorIndex]
       throwIfAborted(signal)
-      mark({ round, maxRounds, model: validator, passed: false })
-      const thread = getCheckThread(validator)
+      mark({ round, maxRounds, model: validator.model, passed: false })
+      const thread = getCheckThread(validator.model)
       const packet = buildValidationRequest(questionText, answer, thread.length === 0, historyText)
       const { result, index } = await runTurn(
-        { round, model: validator, kind: 'check', thinking: '', text: '' },
+        { round, model: validator.model, kind: 'check', thinking: '', text: '' },
         {
-          model: validator,
+          model: validator.model,
+          reasoningEffort: validator.reasoningEffort,
           system,
           transcript: [...thread, { role: 'user', content: packet }],
           updateAnswer: false,
@@ -1889,7 +1905,7 @@ const runValidation = async ({
       if (verdict.passed) {
         cancelAnimationFrame(frame)
         return settleReply(
-          { ...reply, validation: { round, maxRounds, model: validator, passed: true } },
+          { ...reply, validation: { round, maxRounds, model: validator.model, passed: true } },
           'done',
           Date.now()
         )
@@ -1900,7 +1916,7 @@ const runValidation = async ({
         {
           role: 'assistant',
           content: result.text.trim() || 'VERDICT: FAIL',
-          model: validator,
+          model: validator.model,
           ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         }
       )
@@ -2019,6 +2035,17 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           autoContinue,
         } = getModelConfig()
         const curModel = initial.model ?? model
+        /**
+         * 推理程度：校验模式下作答用模式模型列表里该模型一行的设置（默认 max），
+         * 其余情况用「设置 → 模型」里的全局推理程度。
+         */
+        const answererIndex = request.validationMode?.models.indexOf(curModel) ?? -1
+        const answerReasoningEffort = request.validationMode
+          ? getValidationReasoningEffort(
+              request.validationMode,
+              answererIndex >= 0 ? answererIndex : 0
+            )
+          : reasoningEffort
         /** 本次请求的输出上限：按模型分别设置，缺省回落到模型自身的输出上限 */
         const maxTokens = maxTokensByModel[curModel] ?? getModelInfo(curModel).maxOutputTokens
         // deepseek-flash 仍用服务端联网工具；其他模型改成客户端工具调用：
@@ -2068,7 +2095,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                       system: systemPrompt,
                       messages,
                       temperature,
-                      reasoningEffort,
+                      reasoningEffort: answerReasoningEffort,
                       maxTokens,
                       tools: allowTools ? getZhipuTools(initial.search ?? false) : undefined,
                     }),
@@ -2104,7 +2131,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                       messages,
                       thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
                       safety_check: { level: safetyCheckLevel },
-                      output_config: { effort: reasoningEffort },
+                      output_config: { effort: answerReasoningEffort },
                       // deepseek-flash 声明服务端联网工具；其余模型按开关声明客户端工具
                       tools:
                         curModel === 'deepseek-flash'

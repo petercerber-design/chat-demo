@@ -207,11 +207,12 @@ export const en = {
   settingsValidationNamePlaceholder: 'Check mode name',
   settingsValidationModels: 'Models',
   settingsValidationModelsDescription:
-    'All check models use the shared check prompt above. The first model answers with the system prompt and the remaining models check in order. When a check fails, the answering model revises the answer before the next model checks it. Up to 8 models.',
+    'All check models use the shared check prompt above. The first model answers with the system prompt and the remaining models check in order. When a check fails, the answering model revises the answer before the next model checks it. Up to 8 models. Each model has its own reasoning effort (default max).',
   settingsValidationAnswerModel: 'Answer',
   settingsValidationCheckModel: 'Check {index}',
   settingsValidationAddModel: 'Add model',
   settingsValidationRemoveModel: 'Remove model',
+  settingsValidationReasoningEffort: 'Reasoning effort',
   settingsValidationPrompt: 'Check prompt',
   settingsValidationPromptDescription:
     'Shared by every check mode and check model. Appended to the system prompt, it extends the same assistant identity instead of defining a new one. The checking model receives a user packet that contains the earlier conversation (already checked and passed) as context, the current question, and another model\'s answer; it checks only the answer to the current question. Later packets contain new answers, and its own earlier replies are kept as its previous check opinions. It never sees the answering model\'s thinking or tool details. Ends with VERDICT: PASS or VERDICT: FAIL.',

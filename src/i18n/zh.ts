@@ -200,11 +200,12 @@ export const zh = {
   settingsValidationNamePlaceholder: '校验模式名称',
   settingsValidationModels: '模型列表',
   settingsValidationModelsDescription:
-    '所有校验模型共用上方的校验提示词。第一个模型作答（使用系统提示词），其余模型按顺序校验；不通过时由作答模型修改回答后交给下一个模型，最多 8 个模型。',
+    '所有校验模型共用上方的校验提示词。第一个模型作答（使用系统提示词），其余模型按顺序校验；不通过时由作答模型修改回答后交给下一个模型，最多 8 个模型。每个模型可单独设置推理程度（默认 max）。',
   settingsValidationAnswerModel: '作答',
   settingsValidationCheckModel: '校验 {index}',
   settingsValidationAddModel: '添加模型',
   settingsValidationRemoveModel: '移除模型',
+  settingsValidationReasoningEffort: '推理程度',
   settingsValidationPrompt: '校验提示词',
   settingsValidationPromptDescription:
     '所有校验模式与校验模型共用；追加在系统提示词之后，只扩展同一个助手身份，不引入新身份。校验模型收到的是 user 校验包（之前已校验通过的历史对话 + 当前问题 + 另一个模型的回答），只审查当前问题的回答；后续轮次只收到新的回答，自己之前的校验意见作为 assistant 消息保留；始终看不到回答模型的思考与工具细节。以 VERDICT: PASS 或 VERDICT: FAIL 结尾。',

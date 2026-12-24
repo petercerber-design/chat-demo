@@ -45,6 +45,8 @@ import {
 } from '../../services/chat/config.js'
 import {
   DEFAULT_VALIDATION_PROMPT,
+  DEFAULT_VALIDATION_REASONING_EFFORT,
+  getValidationReasoningEffort,
   VALIDATION_MODE_LIMITS,
   type ValidationMode,
 } from '../../services/chat/validation.js'
@@ -824,22 +826,36 @@ const ValidationModeEditor = ({ mode, selected }: { mode: ValidationMode; select
   const t = useTranslate()
   const modelOptions = MODEL_OPTIONS.map((option) => ({
     value: option.model,
-    label: `${option.providerName} · ${option.model}`,
+    label: `${option.model} · ${option.providerName}`,
   }))
   const setModelAt = (index: number, model: ValidationMode['models'][number]) =>
     updateValidationMode(mode.id, (current) => ({
       ...current,
       models: current.models.map((item, itemIndex) => (itemIndex === index ? model : item)),
     }))
+  const setEffortAt = (index: number, effort: ReasoningEffort) =>
+    updateValidationMode(mode.id, (current) => ({
+      ...current,
+      reasoningEfforts: current.models.map((_, itemIndex) =>
+        itemIndex === index ? effort : getValidationReasoningEffort(current, itemIndex)
+      ),
+    }))
   const addModel = () =>
     updateValidationMode(mode.id, (current) => ({
       ...current,
       models: [...current.models, current.models.at(-1) ?? current.models[0]],
+      reasoningEfforts: [
+        ...current.models.map((_, index) => getValidationReasoningEffort(current, index)),
+        DEFAULT_VALIDATION_REASONING_EFFORT,
+      ],
     }))
   const removeModel = (index: number) =>
     updateValidationMode(mode.id, (current) => ({
       ...current,
       models: current.models.filter((_, itemIndex) => itemIndex !== index),
+      reasoningEfforts: current.models
+        .map((_, itemIndex) => getValidationReasoningEffort(current, itemIndex))
+        .filter((_, itemIndex) => itemIndex !== index),
     }))
   return (
     <div className={clsx(styles.validationCard, selected && styles.validationCardSelected)}>
@@ -874,6 +890,20 @@ const ValidationModeEditor = ({ mode, selected }: { mode: ValidationMode; select
                 value={model}
                 options={modelOptions}
                 onChange={(value) => setModelAt(index, value)}
+              />
+              <Select<ReasoningEffort>
+                ariaLabel={`${t('settingsValidationReasoningEffort')} · ${
+                  index === 0
+                    ? t('settingsValidationAnswerModel')
+                    : t('settingsValidationCheckModel', { index })
+                }`}
+                className={styles.validationEffortSelect}
+                value={getValidationReasoningEffort(mode, index)}
+                options={[
+                  { value: 'max', label: 'max' },
+                  { value: 'high', label: 'high' },
+                ]}
+                onChange={(value) => setEffortAt(index, value)}
               />
               <IconButton
                 icon={<IconTrashOutline16 />}
