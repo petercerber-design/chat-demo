@@ -258,8 +258,17 @@ export type CreateMessageRequest = {
   /** 联网工具（仅 deepseek-flash）或客户端搜索 / 抓取工具 */
   tools: (DeepseekWebSearchTool | DeepseekReadUrlTool | ClientToolDefinition)[]
   safety_check: { level: 'low' | 'high' }
+  /**
+   * 会话标题扩展（仅 deepseek-flash）：标题由模型回答时顺带生成，
+   * 流式响应经 `message_delta.delta.title` 返回，非流式为顶层 `title`；不计费。
+   * 建议只在会话第一次请求开启，拿到标题后不再传；被拒答或出错时可能没有标题。
+   */
   title?: { enabled: boolean }
-  max_token?: number
+  /**
+   * 单次请求的输出上限（Anthropic 字段名 `max_tokens`，可省略）；开启联网工具或标题等扩展时，
+   * 限制的是一轮中每一步推理的输出长度，而不是整轮的总输出。
+   */
+  max_tokens?: number
   /** 扩展模式下的推理程度，由模型设置中的「推理程度」配置 */
   output_config?: { effort: 'max' | 'high' | 'low' }
 }

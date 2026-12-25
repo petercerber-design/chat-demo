@@ -69,6 +69,7 @@ API Key 和设置保存在浏览器 localStorage，会话及附件原件保存�
 - 搜索与抓取固定调用 DeepSeek Search API（`POST /v1/tools/search`）和 Fetch API（`POST /v1/tools/fetch`），固定使用 DeepSeek API Key，智谱模型也不例外；两者按成功请求计费，`count` 不影响单价。
 - 设置 → 模型设置 → 搜索设置 可配置返回条数（`count`，1–50，默认 10）、是否返回网页正文（`need_content`，默认关闭）以及工具调用轮数（1–100，默认 10）。智谱内置 `web_search` 与网页阅读接口不再用于搜索；百炼 Qwen 同样使用客户端工具，不声明服务端 `web_search`（使用服务端工具的回答不能继续生成，保留客户端工具以保障续写）；Kimi K3.1 Pro 同样使用客户端工具。
 - 时间线中的搜索步骤、来源与正文引用同时支持服务端工具块和客户端工具结果。
+- 会话标题：`deepseek-flash` 在会话第一次请求声明 `title` 扩展，标题随流式响应在回答结束时经 `message_delta.delta.title` 返回（不计费），拿到后不再传；`deepseek-v4-pro`、智谱、百炼与 Kimi 不发送该扩展，首轮用提问文本（或首个附件名）截断作为标题。服务端没有返回标题时同样用本地文本兜底；若服务端以 `400` / `422` 拒绝 `title`，会自动去掉该项重发，不向用户报错。`latest_reminder`（用户元信息标记）同样只有 `deepseek-flash` 接受，`deepseek-v4-pro` 不发送。
 
 ```text
 src/

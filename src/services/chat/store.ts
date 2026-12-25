@@ -117,10 +117,20 @@ const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
   return tools
 }
 
+/**
+ * DeepSeek 的问答扩展（服务端联网工具、会话标题 `title`、`latest_reminder`）只由 deepseek-flash 提供：
+ * deepseek-v4-pro 声明联网工具、传 `title` 或 `latest_reminder` 都会报错，因此 flash 才用服务端扩展
+ * （联网工具 + 首轮请求标题 + 用户元信息标记），其余模型改用客户端工具、本地标题且不传 `latest_reminder`。
+ */
+const supportsServerExtensions = (model: ChatModel) => model === 'deepseek-flash'
+
 /** 允许自动补标题的请求；手动重命名后取消本轮标题写入，包含主动清空标题的情况。 */
 const titleRequests = new Set<AbortController>()
 
-/** 智谱接口不返回生成标题：首轮用提问文本（或首个附件名）截断作为会话标题。 */
+/**
+ * 服务端不返回标题时的兜底：首轮用提问文本（或首个附件名）截断作为会话标题。
+ * 智谱、百炼与 Kimi 请求前直接使用；DeepSeek 在 flash 未返回标题时于收尾补齐。
+ */
 const createLocalTitle = ({ content, files }: UserMessage, limit = 40) => {
   const source = (content.trim() || files[0]?.name || '').replace(/\s+/g, ' ')
   return Array.from(source).slice(0, limit).join('')
@@ -1546,7 +1556,7 @@ const streamValidationTurn = async ({
       ? clampKimiMaxTokens(configuredMaxTokens)
       : configuredMaxTokens
   // deepseek-flash 使用服务端联网工具；其余模型改为客户端工具调用
-  const useClientTools = model !== 'deepseek-flash'
+  const useClientTools = !supportsServerExtensions(model)
   const maxToolRounds = useClientTools ? config.searchMaxRounds : 0
   const toolQuestion =
     question ?? transcript.find((message) => message.role === 'user')?.content ?? ''
@@ -1664,13 +1674,13 @@ const streamValidationTurn = async ({
                   {
                     model,
                     system,
-                    max_token: maxTokens,
+                    max_tokens: maxTokens,
                     messages,
                     thinking: { type: thinking ? 'enabled' : 'disabled' },
                     safety_check: { level: config.safetyCheckLevel },
                     output_config: { effort: reasoningEffort },
                     tools:
-                      model === 'deepseek-flash'
+                      supportsServerExtensions(model)
                         ? serverTools(search)
                         : allowTools
                           ? getClientTools(search)
@@ -2176,6 +2186,12 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     let fileRetries = 0
     /** 已经自动续写的次数 */
     let continuations = 0
+    /**
+     * DeepSeek 扩展参数的兼容降级：服务端不接受 `title` 或 `latest_reminder` 时（400 / 422）
+     * 去掉该项后重发，不向用户报错；降级结果在本次生成内保持，重新发送时恢复尝试。
+     */
+    let acceptTitle = true
+    let acceptReminder = true
     for (;;) {
       // 会话可能在使用另一家服务商；附件补齐、API Key 与请求格式都按会话自己的模型选择
       const provider = providerOf(initial.model ?? getTargetModel(sessionId))
@@ -2183,6 +2199,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       /** 附件补齐前出错属于上传失败，请求还没有发出 */
       let preparing = true
       let receivedContent = false
+      /** 本次请求是否带上了 title / latest_reminder，供 400、422 时逐项回退判断 */
+      let titleRequested = false
+      let reminderIncluded = false
       try {
         const prepared = await prepareFiles(sessionId, request, controller.signal, provider)
         preparing = false
@@ -2202,19 +2221,6 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         updateReply(sessionId, reply)
         persist(sessionId)
 
-        // 智谱、百炼与 Kimi 不返回生成标题，首轮用本地截取的提问文本填充会话列表。
-        if (
-          provider !== 'deepseek' &&
-          titleRequests.has(controller) &&
-          !controller.signal.aborted
-        ) {
-          const title = createLocalTitle(prepared.question)
-          if (title) {
-            updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
-          }
-          titleRequests.delete(controller)
-        }
-
         const {
           model,
           maxTokens: maxTokensByModel,
@@ -2228,6 +2234,29 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           autoContinue,
         } = getModelConfig()
         const curModel = initial.model ?? model
+        /** DeepSeek 的联网工具、标题与 latest_reminder 扩展只由 deepseek-flash 提供（其余模型改用客户端工具） */
+        const serverExtensions = provider === 'deepseek' && supportsServerExtensions(curModel)
+        /**
+         * `latest_reminder` 同样只有 deepseek-flash 可用：deepseek-v4-pro 会返回
+         * “The latest_reminder message is unavailable for model deepseek-v4-pro. Please use deepseek-flash instead.”
+         * 服务端仍拒绝时（400 / 422）由下方降级逻辑去掉后重发。
+         */
+        const includeReminder = acceptReminder && serverExtensions
+        /** 本次请求的 messages 是否带上 latest_reminder：当前提问与历史轮次的快照都算 */
+        reminderIncluded =
+          includeReminder &&
+          (Boolean(latestReminder) ||
+            getContextRounds(prepared.history).some(([, round]) => Boolean(round.latestReminder)))
+
+        // 服务端不返回标题的模型（非 DeepSeek 与 deepseek-v4-pro）：首轮用本地截取的提问文本填充会话列表。
+        if (!serverExtensions && titleRequests.has(controller) && !controller.signal.aborted) {
+          const title = createLocalTitle(prepared.question)
+          if (title) {
+            updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
+          }
+          titleRequests.delete(controller)
+        }
+
         /**
          * 推理程度：校验模式下作答用模式模型列表里该模型一行的设置（默认 max），
          * 其余情况用「设置 → 模型」里的全局推理程度。
@@ -2249,7 +2278,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             : configuredMaxTokens
         // deepseek-flash 仍用服务端联网工具；其他模型改成客户端工具调用：
         // 抓取工具始终声明，搜索工具按智能搜索开关声明，执行体是 DeepSeek Search / Fetch API。
-        const useClientTools = curModel !== 'deepseek-flash'
+        const useClientTools = !serverExtensions
         const maxToolRounds = useClientTools ? searchMaxRounds : 0
         /**
          * 最后一次允许的自动续写：不再声明工具，并在末尾追加催促说明，
@@ -2378,7 +2407,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                       prepared.prefix,
                       initial.thinking ?? false,
                       latestReminder,
-                      curModel
+                      includeReminder
                     )
                     appendClientToolMessages(
                       messages,
@@ -2390,24 +2419,33 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
                       // 催促收尾：停止继续思考 / 检索，直接把已得到的结论总结成最终回答
                       messages.push({ role: 'user', content: FINAL_CONTINUE_INSTRUCTION })
                     }
+                    // 标题只在 deepseek-flash 的会话首轮请求里声明，拿到标题或续写时不再传；
+                    // 服务端不接受时本轮降级关闭，标题改用本地截取的提问文本
+                    titleRequested =
+                      serverExtensions &&
+                      acceptTitle &&
+                      titleRequests.has(controller) &&
+                      !prepared.prefix &&
+                      round === 0 &&
+                      continuations === 0
                     return streamMessage(
                       apiKey,
                       {
                         model: curModel,
                         system: systemPrompt,
-                        max_token: maxTokens,
+                        max_tokens: maxTokens,
                         messages,
                         thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
                         safety_check: { level: safetyCheckLevel },
                         output_config: { effort: answerReasoningEffort },
                         // deepseek-flash 声明服务端联网工具；其余模型按开关声明客户端工具
-                        tools:
-                          curModel === 'deepseek-flash'
-                            ? serverTools(initial.search ?? false)
-                            : allowTools
-                              ? getClientTools(initial.search ?? false)
-                              : [],
-                        // ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
+                        tools: serverExtensions
+                          ? serverTools(initial.search ?? false)
+                          : allowTools
+                            ? getClientTools(initial.search ?? false)
+                            : [],
+                        // 会话标题：回答结束时经 message_delta.delta.title 返回，不计费
+                        ...(titleRequested ? { title: { enabled: true } } : {}),
                       },
                       controller.signal
                     )
@@ -2415,10 +2453,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           const blockIndexes = new Map<number, number>()
           for await (const event of events) {
             receivedContent ||= event.type === 'content_block_start'
+            // 标题可能随任一 message_delta 下发（拒答、出错时通常没有），拿到后不再请求
             if (
               event.type === 'message_delta' &&
-              (event.delta.stop_reason === 'end_turn' ||
-                event.delta.stop_reason === 'max_tokens') &&
               event.delta.title?.trim() &&
               titleRequests.has(controller) &&
               !controller.signal.aborted &&
@@ -2542,6 +2579,25 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           }
           continue
         }
+        // DeepSeek 扩展参数不被服务端接受（400 / 422）：先去掉 title、再去掉 latest_reminder 后重发，
+        // 不向用户报错；会话标题由本地截取的提问文本兜底。只在还没有任何内容时重发。
+        if (
+          provider === 'deepseek' &&
+          !receivedContent &&
+          reply.blocks.length === 0 &&
+          error instanceof ApiError &&
+          error.kind === 'http' &&
+          (error.status === 400 || error.status === 422)
+        ) {
+          if (titleRequested && acceptTitle) {
+            acceptTitle = false
+            continue
+          }
+          if (reminderIncluded && acceptReminder) {
+            acceptReminder = false
+            continue
+          }
+        }
         if (error instanceof ApiError && error.kind === 'interrupted' && reply.stopReason) {
           // 已收到 message_delta 的结束原因，只是缺了结尾的 message_stop
           reply = settleReply(reply, 'done', Date.now())
@@ -2570,6 +2626,13 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       }
     }
   } finally {
+    // 服务端没有返回标题（未开启、被拒答或请求出错）时，用本轮提问补一个本地标题。
+    if (titleRequests.has(controller) && !controller.signal.aborted && !get().importingHistory) {
+      const title = createLocalTitle(request.question)
+      if (title) {
+        updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
+      }
+    }
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
     cancelAnimationFrame(frame)

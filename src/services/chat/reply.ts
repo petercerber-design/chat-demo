@@ -568,6 +568,8 @@ export const getContextRounds = (history: Message[]): [UserMessage, AssistantMes
 /**
  * 把会话转成请求的 messages：只保留「提问 + 有回答的回复」成对的轮次，最后接上本轮提问。
  * 失败或没有回答的轮次不进上下文。续写时末尾再带上本轮 assistant。
+ * includeReminder 控制是否回传 `latest_reminder`（DeepSeek 扩展角色，当前提问与历史轮次的快照都算）：
+ * 该角色只有 `deepseek-flash` 接受，`deepseek-v4-pro` 会返回 400，由调用方按模型关闭。
  */
 export const toRequestMessages = (
   history: Message[],
@@ -575,13 +577,13 @@ export const toRequestMessages = (
   prefix?: AssistantMessage,
   thinking = prefix?.thinking ?? false,
   latestReminder?: string,
-  curModel?: string
+  includeReminder = true
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
   const appendReminder = (reminder: string | undefined) => {
     // 仅在当前分支首次出现或内容变化时插入快照；缺少快照的消息保持原有内容。
-    if (curModel == 'deepseek-flash' && reminder && reminder !== previousReminder) {
+    if (includeReminder && reminder && reminder !== previousReminder) {
       messages.push({ role: 'latest_reminder', content: reminder })
       previousReminder = reminder
     }
