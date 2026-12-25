@@ -2,12 +2,22 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { toSessionSummary, type Session, type SessionSummary } from './types.js'
 
 /** IndexedDB 存储结构版本；新增或调整存储、索引时递增。 */
-const DB_VERSION = 11
+const DB_VERSION = 12
 
 /** 文件原件按附件的本地 id 存储，所有引用同一 id 的消息共用一份；用于缩略图、打开查看，以及没有 serverId 时补传。 */
 export type StoredFile = {
   id: string
   blob: Blob
+}
+
+/** 本地备份文件夹的句柄与状态；句柄只能保存在 IndexedDB，不能写入 localStorage。 */
+export type StoredBackupDir = {
+  id: string
+  handle: FileSystemDirectoryHandle
+  /** 用户是否已决定把这个文件夹作为备份目标：false 表示文件夹里已有别的备份，等待覆盖或恢复 */
+  adopted: boolean
+  /** 最近一次全量对账是否已完成；未完成时下次打开会补一次对账 */
+  synced: boolean
 }
 
 /** 文件引用留在摘要中，删除会话时通过索引判断原件是否仍被引用。 */
@@ -29,6 +39,8 @@ interface ChatDB extends DBSchema {
    */
   sessionsStaging: { key: string; value: Session }
   filesStaging: { key: string; value: StoredFile }
+  /** 本地文件夹备份：保存用户选定的备份目录句柄 */
+  backupDir: { key: string; value: StoredBackupDir }
 }
 
 let dbPromise: Promise<IDBPDatabase<ChatDB>> | null = null
@@ -57,7 +69,13 @@ const getDB = () =>
   (dbPromise ??= openDB<ChatDB>('chat-demo', DB_VERSION, {
     upgrade(db, _oldVersion, _newVersion, tx) {
       // 初始化当前格式需要的存储与索引，不迁移旧消息。
-      for (const name of ['sessions', 'files', 'sessionsStaging', 'filesStaging'] as const) {
+      for (const name of [
+        'sessions',
+        'files',
+        'sessionsStaging',
+        'filesStaging',
+        'backupDir',
+      ] as const) {
         if (!db.objectStoreNames.contains(name)) {
           db.createObjectStore(name, { keyPath: 'id' })
         }
@@ -99,6 +117,70 @@ export const saveSession = async (session: Session, files: StoredFile[] = []): P
     })(),
     tx.done,
   ])
+  notifySessionSaved(session)
+}
+
+const BACKUP_DIR_KEY = 'backup-dir'
+
+/** 读取本地备份文件夹的句柄与状态；未选择过或数据已被清除时返回 null。 */
+export const loadBackupDir = async (): Promise<Omit<StoredBackupDir, 'id'> | null> => {
+  const stored = await (await getDB()).get('backupDir', BACKUP_DIR_KEY)
+  return stored ? { handle: stored.handle, adopted: stored.adopted, synced: stored.synced } : null
+}
+
+/** 保存或清除本地备份文件夹；传入 null 即断开。 */
+export const saveBackupDir = async (
+  link: Omit<StoredBackupDir, 'id'> | null
+): Promise<void> => {
+  const db = await getDB()
+  if (link === null) {
+    await db.delete('backupDir', BACKUP_DIR_KEY)
+    return
+  }
+  await db.put('backupDir', {
+    id: BACKUP_DIR_KEY,
+    handle: link.handle,
+    adopted: link.adopted,
+    synced: link.synced,
+  })
+}
+
+type SessionRemovedListener = (sessionId: string) => void
+const sessionRemovedListeners = new Set<SessionRemovedListener>()
+
+/** 会话从本地存储删除后触发；用于本地文件夹备份同步删除对应文件。 */
+export const onSessionRemoved = (listener: SessionRemovedListener): (() => void) => {
+  sessionRemovedListeners.add(listener)
+  return () => sessionRemovedListeners.delete(listener)
+}
+
+const notifySessionRemoved = (sessionId: string) => {
+  for (const listener of sessionRemovedListeners) {
+    try {
+      listener(sessionId)
+    } catch (error) {
+      reportStorageError('notify session removed')(error)
+    }
+  }
+}
+
+type SessionSavedListener = (session: Session) => void
+const sessionSavedListeners = new Set<SessionSavedListener>()
+
+/** 会话成功写入本地存储后触发；用于本地文件夹备份按会话增量写入。 */
+export const onSessionSaved = (listener: SessionSavedListener): (() => void) => {
+  sessionSavedListeners.add(listener)
+  return () => sessionSavedListeners.delete(listener)
+}
+
+const notifySessionSaved = (session: Session) => {
+  for (const listener of sessionSavedListeners) {
+    try {
+      listener(session)
+    } catch (error) {
+      reportStorageError('notify session saved')(error)
+    }
+  }
 }
 
 /** 未打开的会话也可重命名，只读取该会话，原子更新详情和列表。 */
@@ -145,6 +227,7 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
     })(),
     tx.done,
   ])
+  notifySessionRemoved(sessionId)
 }
 
 const putFiles = async (store: 'files' | 'filesStaging', files: StoredFile[]) => {

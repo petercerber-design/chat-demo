@@ -39,6 +39,7 @@ declare const styles: {
   readonly "importConfirmText": string;
   readonly "deleteConfirm": string;
   readonly "deleteActions": string;
+  readonly "backupActions": string;
   readonly "validationIntro": string;
   readonly "validationEmpty": string;
   readonly "validationCard": string;

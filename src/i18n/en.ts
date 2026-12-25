@@ -291,6 +291,48 @@ export const en = {
   historyDeleting: 'Deleting...',
   historyDeleted: 'Successfully deleted.',
   historyDeleteFailed: 'Failed to delete chats. Please try again.',
+  localBackupLabel: 'Local folder backup',
+  localBackupDescription:
+    'Choose a local folder to back up chats automatically as they change, and restore from it after clearing browser data. Deleted chats are moved to the deleted/ archive in the backup folder: restoring does not bring them back, but their original JSON and attachments stay there for lookup. API keys and settings are not included; keep the folder outside the repository or in an ignored directory.',
+  localBackupUnsupported:
+    'This browser does not support folder backup (Chrome / Edge desktop is required). Use Export / Import ZIP above instead.',
+  localBackupChoose: 'Choose backup folder',
+  localBackupConnectedNoTime: 'Backup folder connected: {folder}',
+  localBackupConnected: 'Backup folder connected: {folder} (last backup {time})',
+  localBackupNeedsPermission: 'Permission to write the backup folder is required again: {folder}',
+  localBackupExisting:
+    'The folder {folder} already has a backup ({count} chats). Choose whether to overwrite it or restore from it.',
+  localBackupBackupNow: 'Back up now',
+  localBackupOverwrite: 'Replace backup with local data',
+  localBackupRestoreAction: 'Restore from backup',
+  localBackupGrant: 'Grant access',
+  localBackupDisconnect: 'Disconnect',
+  localBackupNeedsFolder:
+    'The backup folder is no longer accessible (it may have been moved or deleted). Select it again: {folder}',
+  localBackupReconnectTitle: 'Reconnect local backup',
+  localBackupReconnectPermission:
+    'The backup folder {folder} needs write access again to keep backing up automatically. Click "Reconnect" and allow access in the browser prompt.',
+  localBackupReconnectFolder:
+    'The backup folder {folder} is no longer accessible (it may have been moved or deleted). Click "Select folder again" and choose the original backup folder to resume automatic backup; if you choose another existing backup folder, its extra chats are moved to the deleted/ archive.',
+  localBackupReconnectAction: 'Reconnect',
+  localBackupReconnectPick: 'Select folder again',
+  localBackupReconnectLater: 'Later',
+  localBackupBackingUp: 'Backing up {done} / {total}',
+  localBackupRestoring: 'Restoring {done} / {total}',
+  localBackupFailed: 'Local backup failed: {message}',
+  localBackupErrorPermission: 'Permission to write the folder was not granted.',
+  localBackupErrorNoFolder: 'No backup folder is selected.',
+  localBackupErrorInvalidBackup: 'The backup folder is incomplete or in an unrecognized format.',
+  localBackupErrorEmptyBackup: 'The backup folder has no chats to restore.',
+  localBackupRestoreConfirmTitle: 'Restore from the backup folder?',
+  localBackupRestoreConfirmDescription:
+    'The chats and attachments in the backup folder will replace all chats and attachments on this device. Chats that were not backed up will be overwritten. Restore anyway?',
+  localBackupOverwriteConfirmTitle: 'Replace the backup with local data?',
+  localBackupOverwriteConfirmDescription:
+    'The chats and attachments already in the backup folder will be replaced with the current local data. Overwrite anyway?',
+  localBackupSynced: 'Local backup updated ({count} chats)',
+  localBackupRestoreDoneOne: 'Restored 1 chat from the backup',
+  localBackupRestoreDone: 'Restored {count} chats from the backup',
   upload: 'Upload',
   uploadUnsupportedFormat:
     'The selected files include unsupported formats. Please convert them and try again. Supported: PDF, DOC, XLSX, PPT, images, text, code, and more.',

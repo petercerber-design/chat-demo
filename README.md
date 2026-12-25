@@ -50,6 +50,8 @@ History import and export in Settings use ZIP archives. After confirmation and s
 
 Settings → Data → Delete all chats clears all local conversations, original attachments, and unsent drafts after confirmation. It stops ongoing replies and returns to a new chat. Your API key and settings are preserved; files already uploaded to the API service are not deleted.
 
+Settings → Data → Local folder backup (Chrome / Edge desktop) mirrors chats into a local folder you choose once: incremental per-chat JSON files plus attachment originals under `sessions/` and `files/`, outside the browser's site data, so clearing browser data does not wipe the backup. Chat deletion moves the chat file to the `deleted/` archive (listed in `deleted_index.json`) instead of deleting it: restoring from the backup does not bring deleted chats back, but their original JSON and referenced attachments remain in the folder for lookup. After re-selecting the folder (or reconnecting), you can overwrite the backup with local data or restore local chats from it; a folder that already holds a backup is never overwritten until you confirm. When the connection is lost (write access expires after a browser restart, or the folder is moved or deleted), a reconnect dialog pops up on startup or on the next backup attempt; one click resumes automatic backup, and choosing "Later" stops the prompt for this page only — it appears again next time you open the app. The app also requests persistent storage so the browser is less likely to evict local data when disk space runs low. Folder backup does not include API keys or settings; keep the folder outside the repository or in an ignored directory such as `tmp/`.
+
 ## Development
 
 | Command       | Description                  |

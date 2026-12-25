@@ -20,6 +20,18 @@ import {
   importHistory,
 } from '../../services/chat/backup.js'
 import {
+  adoptBackupFolder,
+  chooseBackupFolder,
+  disconnectBackupFolder,
+  grantBackupPermission,
+  reconnectBackupFolder,
+  restoreBackupFolder,
+  syncLocalBackup,
+  useLocalBackup,
+  type LocalBackupStatus,
+} from '../../services/chat/localBackup.js'
+import { describeLocalBackupError } from './localBackupFeedback.js'
+import {
   addValidationMode,
   MODEL_CONFIG_LIMITS,
   removeValidationMode,
@@ -213,6 +225,7 @@ const SettingsContent = ({
               />
               <ImportHistory historyImport={historyImport} disabled={historyBusy} />
               <ExportHistory disabled={historyBusy} />
+              <LocalBackupSetting disabled={historyBusy} />
               <SettingCell
                 label={t('deleteAllSessions')}
                 status={null}
@@ -1345,5 +1358,274 @@ const ExportHistory = ({ disabled }: { disabled: boolean }) => {
         </Button>
       }
     />
+  )
+}
+
+/**
+ * 本地文件夹备份（Chrome / Edge 桌面版）：
+ * 选择一次本地文件夹后按会话增量自动备份，清除浏览器数据后可从该文件夹恢复。
+ * 文件夹里已有备份时不自动覆盖，由用户选择「用本地数据覆盖」或「从备份恢复」。
+ */
+const LocalBackupSetting = ({ disabled }: { disabled: boolean }) => {
+  const t = useTranslate()
+  const status = useLocalBackup((state) => state.status)
+  const folderName = useLocalBackup((state) => state.folderName)
+  const existingCount = useLocalBackup((state) => state.existingCount)
+  const lastBackupAt = useLocalBackup((state) => state.lastBackupAt)
+  const task = useLocalBackup((state) => state.task)
+  const progress = useLocalBackup((state) => state.progress)
+  const errorMessage = useLocalBackup((state) => state.errorMessage)
+  const [confirm, setConfirm] = useState<'overwrite' | 'restore' | null>(null)
+  const [running, setRunning] = useState(false)
+  const [actionError, setActionError] = useState<Status>(null)
+
+  const run = async (action: () => Promise<void>) => {
+    if (running) {
+      return
+    }
+    setRunning(true)
+    setActionError(null)
+    try {
+      await action()
+    } catch (error) {
+      setActionError(describeLocalBackupError(error))
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const busy = disabled || running || task !== 'none'
+  const folder = folderName ?? ''
+  const statusInfo: Status = actionError
+    ? actionError
+    : errorMessage
+      ? { key: 'localBackupFailed', params: { message: errorMessage }, error: true }
+      : task === 'backing-up' || task === 'restoring'
+        ? {
+            key: task === 'backing-up' ? 'localBackupBackingUp' : 'localBackupRestoring',
+            params: { done: progress?.done ?? 0, total: progress?.total ?? 0 },
+          }
+        : status === 'unsupported'
+          ? { key: 'localBackupUnsupported' }
+          : status === 'connected'
+            ? lastBackupAt !== null
+              ? {
+                  key: 'localBackupConnected',
+                  params: { folder, time: new Date(lastBackupAt).toLocaleString() },
+                }
+              : { key: 'localBackupConnectedNoTime', params: { folder } }
+            : status === 'needs-permission'
+              ? { key: 'localBackupNeedsPermission', params: { folder } }
+              : status === 'needs-folder'
+                ? { key: 'localBackupNeedsFolder', params: { folder } }
+                : status === 'existing'
+                  ? { key: 'localBackupExisting', params: { folder, count: existingCount } }
+                  : null
+
+  const confirmAction = async () => {
+    const mode = confirm
+    setConfirm(null)
+    if (mode === 'restore') {
+      await run(async () => {
+        const count = await restoreBackupFolder()
+        showToast({
+          key: count === 1 ? 'localBackupRestoreDoneOne' : 'localBackupRestoreDone',
+          params: { count },
+        })
+      })
+    } else if (mode === 'overwrite') {
+      await run(async () => {
+        const count = await adoptBackupFolder()
+        showToast({ key: 'localBackupSynced', params: { count } })
+      })
+    }
+  }
+
+  const choose = () =>
+    void run(async () => {
+      await chooseBackupFolder()
+    })
+
+  const grant = () =>
+    void run(async () => {
+      const granted = await grantBackupPermission()
+      if (!granted) {
+        setActionError({ key: 'localBackupErrorPermission', error: true })
+      }
+    })
+
+  const backupNow = () =>
+    void run(async () => {
+      const count = await syncLocalBackup()
+      showToast({ key: 'localBackupSynced', params: { count } })
+    })
+
+  const disconnect = () =>
+    void run(async () => {
+      await disconnectBackupFolder()
+    })
+
+  const reconnect = () =>
+    void run(async () => {
+      await reconnectBackupFolder()
+    })
+
+  return (
+    <>
+      <SettingCell
+        label={t('localBackupLabel')}
+        description={t('localBackupDescription')}
+        status={statusInfo}
+        action={
+          status === 'unsupported' ? null : (
+            <LocalBackupActions
+              status={status}
+              busy={busy}
+              onChoose={choose}
+              onGrant={grant}
+              onReconnect={reconnect}
+              onBackupNow={backupNow}
+              onDisconnect={disconnect}
+              onConfirm={setConfirm}
+            />
+          )
+        }
+      />
+      {confirm ? (
+        <Modal
+          title={t(
+            confirm === 'restore'
+              ? 'localBackupRestoreConfirmTitle'
+              : 'localBackupOverwriteConfirmTitle'
+          )}
+          className={styles.importConfirm}
+          onClose={() => setConfirm(null)}
+          footer={
+            <>
+              <Button variant="outlined" size="m" autoFocus onClick={() => setConfirm(null)}>
+                {t('cancel')}
+              </Button>
+              <Button variant="dangerOutlined" size="m" onClick={() => void confirmAction()}>
+                {t('confirm')}
+              </Button>
+            </>
+          }
+        >
+          <div className={styles.importConfirmText}>
+            {t(
+              confirm === 'restore'
+                ? 'localBackupRestoreConfirmDescription'
+                : 'localBackupOverwriteConfirmDescription'
+            )}
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
+/** 本地备份一行的操作按钮：按当前连接状态展示选择、覆盖、恢复、重新授权、立即备份与断开 */
+const LocalBackupActions = ({
+  status,
+  busy,
+  onChoose,
+  onGrant,
+  onReconnect,
+  onBackupNow,
+  onDisconnect,
+  onConfirm,
+}: {
+  status: LocalBackupStatus
+  busy: boolean
+  onChoose: () => void
+  onGrant: () => void
+  onReconnect: () => void
+  onBackupNow: () => void
+  onDisconnect: () => void
+  onConfirm: (mode: 'overwrite' | 'restore') => void
+}) => {
+  const t = useTranslate()
+  const connected = status === 'connected'
+  const existing = status === 'existing'
+  return (
+    <div className={styles.backupActions}>
+      {status === 'idle' ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={onChoose}
+        >
+          {t('localBackupChoose')}
+        </Button>
+      ) : null}
+      {status === 'needs-permission' ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={onGrant}
+        >
+          {t('localBackupGrant')}
+        </Button>
+      ) : null}
+      {status === 'needs-folder' ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={onReconnect}
+        >
+          {t('localBackupReconnectPick')}
+        </Button>
+      ) : null}
+      {existing ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={() => onConfirm('overwrite')}
+        >
+          {t('localBackupOverwrite')}
+        </Button>
+      ) : null}
+      {connected ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={onBackupNow}
+        >
+          {t('localBackupBackupNow')}
+        </Button>
+      ) : null}
+      {connected || existing ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={() => onConfirm('restore')}
+        >
+          {t('localBackupRestoreAction')}
+        </Button>
+      ) : null}
+      {connected || existing || status === 'needs-permission' || status === 'needs-folder' ? (
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={onDisconnect}
+        >
+          {t('localBackupDisconnect')}
+        </Button>
+      ) : null}
+    </div>
   )
 }

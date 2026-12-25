@@ -560,6 +560,14 @@
   width: 100%;
 }
 
+/* 本地备份一行的多个操作按钮：靠右排列，空间不足时换行 */
+.backupActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .validationIntro {
   flex-shrink: 0;
   padding-bottom: 8px;
@@ -715,7 +723,8 @@
 }
 
 @media not all and (min-width: 768px) {
-  .deleteActions > button {
+  .deleteActions > button,
+  .backupActions > button {
     min-height: 44px;
     height: auto;
     padding-top: 10px;

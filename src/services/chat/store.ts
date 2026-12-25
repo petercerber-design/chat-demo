@@ -679,11 +679,13 @@ const applyRemoteRemoval = (id: string) => {
 let verifyingRemoteStreams = false
 
 /**
- * 用生成锁校正其他窗口的生成状态：对方窗口崩溃或被浏览器丢弃时来不及广播，
- * 锁已被浏览器释放，这里据此解除「对方仍在生成」的标记。
+ * 用生成锁校正其他窗口的生成状态，以锁为准：
+ * - 窗口冻结时广播心跳会停（隐藏标签页的定时器会被浏览器节流甚至暂停），但锁仍然被它持有，
+ *   这里把仍持锁的会话重新标记为「其他窗口正在生成」，不会因为心跳超时误判成已结束；
+ * - 对方窗口崩溃或被浏览器丢弃时锁被自动释放，这里据此解除「对方仍在生成」的标记。
  */
 const verifyRemoteStreams = () => {
-  if (verifyingRemoteStreams || remoteStreams.size === 0) {
+  if (verifyingRemoteStreams) {
     return
   }
   verifyingRemoteStreams = true
@@ -692,11 +694,14 @@ const verifyRemoteStreams = () => {
       if (!held) {
         return
       }
+      for (const id of held) {
+        // 本窗口自己持有生成锁：以本窗口为准，不标记为其他窗口在生成
+        if (!getStreamController(id)) {
+          markRemoteStream(id)
+        }
+      }
       for (const id of [...remoteStreams.keys()]) {
-        if (getStreamController(id)) {
-          // 本窗口自己正在生成该会话：以本窗口为准
-          clearRemoteStream(id)
-        } else if (!held.has(id)) {
+        if (!held.has(id) || getStreamController(id)) {
           clearRemoteStream(id)
         }
       }

@@ -10,6 +10,8 @@ import {
   selectSession,
   useChatStore,
 } from '../services/chat/store.js'
+import { initLocalBackup } from '../services/chat/localBackup.js'
+import { requestPersistentStorage } from '../services/persistentStorage.js'
 import { SearchPanel } from '../components/search/SearchPanel.js'
 import { closeSearchPanel } from '../components/search/searchPanelState.js'
 import { CompletionNotice } from '../components/messages/CompletionNotice.js'
@@ -19,6 +21,7 @@ import { MobileHeader } from '../components/session/MobileHeader.js'
 import { Welcome } from '../components/session/Welcome.js'
 import { ensureAnyApiKey } from '../components/settings/settingsDialogState.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
+import { LocalBackupReconnect } from '../components/settings/LocalBackupReconnect.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
@@ -88,6 +91,9 @@ export const App = () => {
 
   useEffect(() => {
     void initChat()
+    // 恢复上次选定的本地备份文件夹，并申请持久化存储（降低磁盘紧张时被浏览器回收的概率）
+    void initLocalBackup()
+    void requestPersistentStorage()
     // 首次打开先在设置里输入至少一个服务商的 API Key
     ensureAnyApiKey()
   }, [])
@@ -152,6 +158,7 @@ export const App = () => {
         <SearchPanel />
       </div>
       <SettingsDialog />
+      <LocalBackupReconnect />
       <Toast />
       <CompletionNotice />
     </>
