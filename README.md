@@ -44,6 +44,8 @@ The output is written to `dist/`. Deploy it to a static web server or open `dist
 
 Your API key and settings are stored in the browser's localStorage. Conversations and original attachments are stored in IndexedDB. Local data is isolated by browser profile and site origin. Sending messages, uploading attachments, and using speech features sends the relevant content to the configured API service.
 
+Replies keep streaming while the tab is in the background, but the page does not re-parse Markdown there; it redraws at a low rate and catches up as soon as you return to the tab. Windows of the same site share the same local data: a window that saves or deletes a conversation notifies the others so they reload instead of writing back a stale copy, and only one window generates a reply for a conversation at a time — actions on that conversation from another window are refused with a notice until the generation finishes.
+
 History import and export in Settings use ZIP archives. After confirmation and successful validation, importing replaces all local conversations and attachments. Exports include conversations and locally available original images, but exclude API keys, settings, and original non-image attachments. See the [history import/export documentation (Chinese)](src/services/chat/history/README.md) for the archive format and preservation details.
 
 Settings → Data → Delete all chats clears all local conversations, original attachments, and unsent drafts after confirmation. It stops ongoing replies and returns to a new chat. Your API key and settings are preserved; files already uploaded to the API service are not deleted.

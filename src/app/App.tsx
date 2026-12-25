@@ -4,6 +4,7 @@ import { useSettings } from '../services/settings.js'
 import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
 import {
   bindChatPersistence,
+  bindChatSync,
   initChat,
   retrySaveSessions,
   selectSession,
@@ -62,6 +63,8 @@ export const App = () => {
   // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
+  // 多窗口协作：其他窗口保存 / 删除会话或开始生成时同步本窗口状态
+  useEffect(bindChatSync, [])
   // 首次交互时预热提示音，回答完成时才能正常发声（键盘发送在输入框里另外预热）。
   useEffect(() => {
     const prime = () => primeNoticeSound()

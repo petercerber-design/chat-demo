@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { showToast } from '../../components/base/toastState.js'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
@@ -43,6 +44,7 @@ import {
   prepareDraftMessage,
   reuploadDraftAttachments,
 } from './drafts.js'
+import { createFlushScheduler } from './flushScheduler.js'
 import { createLatestReminder } from './latestReminder.js'
 import { showCompletionNotice } from './notifications.js'
 import { addUsage, getModelInfo } from './tokens.js'
@@ -61,6 +63,12 @@ import {
   shouldAutoContinue,
   toRequestMessages,
 } from './reply.js'
+import {
+  acquireStreamLock,
+  getHeldStreamIds,
+  postChatSync,
+  subscribeChatSync,
+} from './sync.js'
 import {
   appendZhipuToolMessages,
   createZhipuRequest,
@@ -186,6 +194,37 @@ const getStreamController = (id: string) => {
   return Object.hasOwn(streams, id) ? streams[id] : undefined
 }
 
+/** 另一个窗口正在为该校验/会话生成回答 */
+const isStreamedElsewhere = (sessionId: string) => remoteStreams.has(sessionId)
+
+/** 生成期间拒绝写入并提示原因，避免两个窗口互相覆盖 */
+const warnStreamedElsewhere = () => {
+  showToast({ key: 'sessionBusyElsewhere' })
+}
+
+/** 标记 / 续期其他窗口的生成状态；本窗口自己正在生成该会话时以本窗口为准 */
+const markRemoteStream = (id: string) => {
+  if (getStreamController(id)) {
+    return
+  }
+  const previous = remoteStreams.get(id)
+  if (previous !== undefined) {
+    window.clearTimeout(previous)
+  }
+  remoteStreams.set(
+    id,
+    window.setTimeout(() => remoteStreams.delete(id), REMOTE_STREAM_TTL)
+  )
+}
+
+const clearRemoteStream = (id: string) => {
+  const timer = remoteStreams.get(id)
+  if (timer !== undefined) {
+    window.clearTimeout(timer)
+    remoteStreams.delete(id)
+  }
+}
+
 /** 会话或新对话当前使用的校验模式；只有两个及以上模型时生效。 */
 const getTargetValidationMode = (sessionId: string | null): ValidationMode | undefined => {
   if (sessionId === null) {
@@ -236,6 +275,16 @@ let accessSequence = 0
 let historyEpoch = 0
 let initTask: Promise<void> | undefined
 const sessionLoads = new Map<string, { promise: Promise<void> }>()
+/**
+ * 其他窗口正在生成的会话：会话 id → 过期定时器。
+ * 收到 stream-start / stream-alive 时加入并续期，stream-end、生成锁已释放或超时后移除；
+ * 期间本窗口不写入该会话，避免用过期的内存副本覆盖对方正在生成的内容。
+ */
+const remoteStreams = new Map<string, number>()
+/** 广播丢失时的兜底：隐藏标签页里的心跳会被浏览器节流，给足余量 */
+const REMOTE_STREAM_TTL = 150_000
+/** 生成期间的心跳间隔：其他窗口据此确认本窗口仍在生成 */
+const REMOTE_STREAM_ALIVE_INTERVAL = 20_000
 
 const touchSession = (id: string) => sessionAccess.set(id, ++accessSequence)
 
@@ -309,6 +358,10 @@ const updateReply = (sessionId: string, reply: AssistantMessage) =>
   }))
 
 const persist = (sessionId: string) => {
+  if (isStreamedElsewhere(sessionId)) {
+    // 另一个窗口正在生成该会话：不写入，避免用过期的内存副本覆盖对方的内容
+    return
+  }
   const session = getSession(sessionId)
   if (session) {
     unsavedSessions.add(sessionId)
@@ -334,6 +387,8 @@ const persist = (sessionId: string) => {
             ),
           }))
           trimSessionCache()
+          // 通知其他窗口：列表摘要与详情缓存需要按这份最新数据更新
+          postChatSync({ type: 'saved', id: sessionId, summary: toSessionSummary(session) })
         }
       })
       .catch((error: unknown) => {
@@ -374,11 +429,18 @@ export const bindChatPersistence = () => {
       save()
     }
   }
+  const onPageHide = () => {
+    save()
+    // 页面关闭 / 刷新后被浏览器丢弃：告诉其他窗口本窗口的生成已经结束
+    for (const id of Object.keys(get().streaming)) {
+      postChatSync({ type: 'stream-end', id })
+    }
+  }
   document.addEventListener('visibilitychange', onVisibilityChange)
-  window.addEventListener('pagehide', save)
+  window.addEventListener('pagehide', onPageHide)
   return () => {
     document.removeEventListener('visibilitychange', onVisibilityChange)
-    window.removeEventListener('pagehide', save)
+    window.removeEventListener('pagehide', onPageHide)
   }
 }
 
@@ -518,6 +580,175 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
   return load.promise
 }
 
+/**
+ * 重新读取已缓存的会话详情（其他窗口保存后调用）。
+ * 本窗口有未保存的修改或正在生成时跳过，避免用磁盘上的旧内容覆盖本窗口的进度。
+ */
+const reloadSession = async (id: string) => {
+  if (
+    !getSession(id) ||
+    getStreamController(id) ||
+    deletingSessions.has(id) ||
+    unsavedSessions.has(id)
+  ) {
+    return
+  }
+  const epoch = historyEpoch
+  try {
+    const stored = await db.loadSession(id)
+    if (
+      !stored ||
+      epoch !== historyEpoch ||
+      !getSession(id) ||
+      getStreamController(id) ||
+      unsavedSessions.has(id)
+    ) {
+      return
+    }
+    const normalized = normalizeSession(stored)
+    const settled = settleInterrupted(
+      normalized.provider === undefined || normalized.model === undefined
+        ? {
+            ...normalized,
+            provider: getSessionProvider(normalized),
+            model: getSessionModel(normalized),
+          }
+        : normalized
+    )
+    touchSession(id)
+    set((state) => ({ sessionCache: { ...state.sessionCache, [id]: settled } }))
+  } catch (error) {
+    db.reportStorageError('read session')(error)
+  }
+}
+
+/** 其他窗口保存了会话：更新列表摘要，并刷新本窗口缓存的详情副本 */
+const applyRemoteSave = (id: string, summary: SessionSummary) => {
+  if (deletingSessions.has(id) || getStreamController(id)) {
+    return
+  }
+  set((state) => {
+    const current = state.sessions.find((item) => item.id === id)
+    if (!current) {
+      // 其他窗口新建的会话：加入列表，详情在选中时按需读取
+      return { sessions: sortSessions([summary, ...state.sessions]) }
+    }
+    if (summary.updatedAt < current.updatedAt) {
+      // 乱序到达的旧广播：保留更新的摘要
+      return state
+    }
+    return {
+      sessions: sortSessions(
+        state.sessions.map((item) => (item.id === id ? { ...item, ...summary } : item))
+      ),
+    }
+  })
+  if (isStreamedElsewhere(id)) {
+    // 对方仍在生成：中间的持久化快照还不是最终内容，详情等它收尾后再读取
+    return
+  }
+  void reloadSession(id)
+}
+
+/** 其他窗口删除了会话：只清理本窗口的内存状态；IndexedDB 已由对方删除 */
+const applyRemoteRemoval = (id: string) => {
+  clearRemoteStream(id)
+  if (getStreamController(id) || deletingSessions.has(id)) {
+    // 本窗口仍在生成或删除该会话：不在这里打断，收尾时以本窗口为准
+    return
+  }
+  sessionLoads.delete(id)
+  sessionAccess.delete(id)
+  unsavedSessions.delete(id)
+  pendingFiles.delete(id)
+  set((state) => ({
+    sessions: state.sessions.filter((session) => session.id !== id),
+    sessionCache: Object.fromEntries(
+      Object.entries(state.sessionCache).filter(([key]) => key !== id)
+    ),
+    sessionLoadErrors: Object.fromEntries(
+      Object.entries(state.sessionLoadErrors).filter(([key]) => key !== id)
+    ),
+    sessionSaveErrors: Object.fromEntries(
+      Object.entries(state.sessionSaveErrors).filter(([key]) => key !== id)
+    ),
+    activeId: state.activeId === id ? null : state.activeId,
+  }))
+}
+
+let verifyingRemoteStreams = false
+
+/**
+ * 用生成锁校正其他窗口的生成状态：对方窗口崩溃或被浏览器丢弃时来不及广播，
+ * 锁已被浏览器释放，这里据此解除「对方仍在生成」的标记。
+ */
+const verifyRemoteStreams = () => {
+  if (verifyingRemoteStreams || remoteStreams.size === 0) {
+    return
+  }
+  verifyingRemoteStreams = true
+  void getHeldStreamIds()
+    .then((held) => {
+      if (!held) {
+        return
+      }
+      for (const id of [...remoteStreams.keys()]) {
+        if (getStreamController(id)) {
+          // 本窗口自己正在生成该会话：以本窗口为准
+          clearRemoteStream(id)
+        } else if (!held.has(id)) {
+          clearRemoteStream(id)
+        }
+      }
+    })
+    .finally(() => {
+      verifyingRemoteStreams = false
+    })
+}
+
+/** 定时校正其他窗口生成状态的间隔 */
+const REMOTE_STREAM_VERIFY_INTERVAL = 15_000
+
+/**
+ * 绑定跨窗口同步：其他窗口保存 / 删除会话、开始 / 结束生成时更新本窗口状态。
+ * 与 bindChatPersistence 一样在界面挂载时调用，返回解绑函数。
+ */
+export const bindChatSync = () => {
+  const unsubscribe = subscribeChatSync((message) => {
+    switch (message.type) {
+      case 'saved':
+        applyRemoteSave(message.id, message.summary)
+        break
+      case 'stream-start':
+      case 'stream-alive':
+        markRemoteStream(message.id)
+        break
+      case 'stream-end':
+        clearRemoteStream(message.id)
+        // 对方收尾时已写入最新内容，这里再读一次，避免停留在生成中的样子
+        void reloadSession(message.id)
+        break
+      case 'removed':
+        applyRemoteRemoval(message.id)
+        break
+      default:
+        break
+    }
+  })
+  const verifyTimer = window.setInterval(verifyRemoteStreams, REMOTE_STREAM_VERIFY_INTERVAL)
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      verifyRemoteStreams()
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  return () => {
+    unsubscribe()
+    window.clearInterval(verifyTimer)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+}
+
 /** 等所有回复的收尾（落盘）完成 */
 const waitForIdle = (sessionId?: string) =>
   new Promise<void>((resolve) => {
@@ -608,6 +839,11 @@ export const setSessionModel = (sessionId: string | null, model: ChatModel) => {
   if (get().importingHistory) {
     return
   }
+  if (sessionId !== null && isStreamedElsewhere(sessionId)) {
+    // 另一个窗口正在生成该会话：这里写入会覆盖对方的内容
+    warnStreamedElsewhere()
+    return
+  }
   const provider = providerOf(model)
   const providerChanged = providerOf(getTargetModel(sessionId)) !== provider
   setModel(model)
@@ -647,6 +883,10 @@ export const selectSession = (id: string) => {
  */
 export const setSessionValidationMode = (sessionId: string | null, modeId: string | null) => {
   if (get().importingHistory) {
+    return
+  }
+  if (sessionId !== null && isStreamedElsewhere(sessionId)) {
+    warnStreamedElsewhere()
     return
   }
   const mode =
@@ -712,6 +952,11 @@ export const renameSession = (id: string, title: string) => {
   if (get().importingHistory || deletingSessions.has(id)) {
     return
   }
+  if (isStreamedElsewhere(id)) {
+    // 另一个窗口正在生成该会话：这里写入会覆盖对方的内容
+    warnStreamedElsewhere()
+    return
+  }
   const controller = getStreamController(id)
   if (controller) {
     titleRequests.delete(controller)
@@ -741,6 +986,11 @@ export const removeSession = (id: string): Promise<boolean> => {
 
 const removeSessionData = async (id: string): Promise<boolean> => {
   if (get().importingHistory || deletingSessions.has(id)) {
+    return false
+  }
+  if (isStreamedElsewhere(id)) {
+    // 另一个窗口正在生成该会话：等它收尾再删除，否则对方会把内容写回来
+    warnStreamedElsewhere()
     return false
   }
   const epoch = historyEpoch
@@ -774,6 +1024,8 @@ const removeSessionData = async (id: string): Promise<boolean> => {
       ),
       activeId: state.activeId === id ? null : state.activeId,
     }))
+    // 其他窗口据此从列表与缓存中移除该会话
+    postChatSync({ type: 'removed', id })
     return true
   } catch (error) {
     db.reportStorageError('delete session')(error)
@@ -799,6 +1051,11 @@ export const stopReply = (sessionId: string) => getStreamController(sessionId)?.
  */
 export const sendMessage = (targetSessionId: string | null) => {
   if (get().importingHistory || !get().ready) {
+    return false
+  }
+  if (targetSessionId !== null && isStreamedElsewhere(targetSessionId)) {
+    // 另一个窗口正在生成该会话：等它收尾再发送，避免两份内容互相覆盖
+    warnStreamedElsewhere()
     return false
   }
   const validationMode = getTargetValidationMode(targetSessionId)
@@ -894,6 +1151,10 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
   if (!session || getStreamController(sessionId)) {
     return
   }
+  if (isStreamedElsewhere(sessionId)) {
+    warnStreamedElsewhere()
+    return
+  }
   const path = getVisibleMessages(session)
   const index =
     messageId === undefined ? path.length - 1 : path.findIndex((m) => m.id === messageId)
@@ -919,6 +1180,10 @@ export const editMessage = (sessionId: string, messageId: string, content: strin
   }
   const session = getSession(sessionId)
   if (!session || getStreamController(sessionId)) {
+    return false
+  }
+  if (isStreamedElsewhere(sessionId)) {
+    warnStreamedElsewhere()
     return false
   }
   const path = getVisibleMessages(session)
@@ -953,6 +1218,10 @@ export const selectMessageVersion = (sessionId: string, messageId: string) => {
   if (getStreamController(sessionId)) {
     return
   }
+  if (isStreamedElsewhere(sessionId)) {
+    warnStreamedElsewhere()
+    return
+  }
   updateSession(sessionId, (session) => selectVersion(session, messageId))
   persist(sessionId)
 }
@@ -964,6 +1233,10 @@ export const continueReply = (sessionId: string, messageId: string) => {
   }
   const session = getSession(sessionId)
   if (!session || getStreamController(sessionId)) {
+    return
+  }
+  if (isStreamedElsewhere(sessionId)) {
+    warnStreamedElsewhere()
     return
   }
   const path = getVisibleMessages(session)
@@ -1002,6 +1275,10 @@ export const retryUpload = (sessionId: string, messageId: string) => {
   }
   const session = getSession(sessionId)
   if (!session || getStreamController(sessionId)) {
+    return
+  }
+  if (isStreamedElsewhere(sessionId)) {
+    warnStreamedElsewhere()
     return
   }
   const path = getVisibleMessages(session)
@@ -1890,7 +2167,6 @@ const runValidation = async ({
     },
   ]
   let revised = false
-  let frame = 0
   let pendingText: string | null = null
   let pendingThinking: string | null = null
   /** 正在流式输出的过程步骤；为空表示没有进行中的步骤 */
@@ -1920,7 +2196,6 @@ const runValidation = async ({
     publish()
   }
   const flush = () => {
-    frame = 0
     const text = pendingText
     const thinking = pendingThinking
     pendingText = null
@@ -1950,13 +2225,9 @@ const runValidation = async ({
       publish()
     }
   }
-  const schedule = () => {
-    if (document.visibilityState === 'hidden') {
-      flush()
-    } else {
-      frame ||= requestAnimationFrame(flush)
-    }
-  }
+  // 前后台统一由调度器合并刷新：前台按帧、后台按秒，避免隐藏标签页里逐条事件重渲染
+  const commits = createFlushScheduler(flush)
+  const schedule = () => commits.schedule()
   const scheduleText = (text: string) => {
     pendingText = text
     schedule()
@@ -1999,10 +2270,8 @@ const runValidation = async ({
         onText: scheduleText,
         onThinking: scheduleThinking,
       })
-      cancelAnimationFrame(frame)
-      frame = 0
       // 把尚未绘制的最后一段增量写入过程记录与主回答
-      flush()
+      commits.flush()
       // 记录本步骤的用量：首轮作答（index 0）已计入回答本身，不重复记录
       if (result.usage && index > 0) {
         const turn = turns[index]
@@ -2012,9 +2281,7 @@ const runValidation = async ({
       }
       return { result, index }
     } finally {
-      cancelAnimationFrame(frame)
-      frame = 0
-      flush()
+      commits.flush()
       // 步骤结束：收起思考并结束进行中标记
       if (liveTurn !== null) {
         const turn = turns[liveTurn]
@@ -2094,7 +2361,6 @@ const runValidation = async ({
       }
       publish()
       if (verdict.passed) {
-        cancelAnimationFrame(frame)
         return settleReply(
           { ...reply, validation: { round, maxRounds, model: validator.model, passed: true } },
           'done',
@@ -2127,13 +2393,13 @@ const runValidation = async ({
       validatorIndex = validatorIndex < validators.length - 1 ? validatorIndex + 1 : 0
     }
   } catch (error) {
-    cancelAnimationFrame(frame)
     // 停止生成继续交给外层收尾；校验请求失败时保留最新回答，不再继续校验
     if (signal.aborted) {
       throw error
     }
+  } finally {
+    commits.dispose()
   }
-  cancelAnimationFrame(frame)
   if (revised) {
     replaceAnswer(answer)
   }
@@ -2148,7 +2414,8 @@ const runValidation = async ({
 }
 
 /**
- * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量按动画帧刷新内存，完成、失败或停止后落盘。
+ * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量在前台按动画帧、隐藏标签页按固定间隔
+ * 合并刷新内存，完成、失败或停止后落盘。生成期间向其他窗口广播占用状态，同一会话不会被两个窗口同时写入。
  * 补传失败时回复记为 upload 错误，可重试。
  * 服务端判定 file_id 失效时重新补传后重发，退避重试且次数有上限，超过则按原始报错收尾。
  * 回答因输出上限被截断时自动续写（相当于自动点击「继续生成」），整条回答的用量合并到 usageTotal。
@@ -2160,7 +2427,6 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
   let reply = initial
-  let frame = 0
   /**
    * 整条回答的累计用量：usage 只保留最近一次请求（它的输入即当前上下文长度，导出也用这份），
    * 工具往返、自动续写与手动「继续生成」产生的每一次请求都在这里累加。
@@ -2174,12 +2440,19 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       countedUsage = reply.usage
     }
   }
-  const flush = () => {
-    cancelAnimationFrame(frame)
-    frame = 0
-    updateReply(sessionId, reply)
-  }
+  /** 界面刷新：前台按帧合并，隐藏标签页按秒合并，避免逐条事件重渲染 */
+  const commits = createFlushScheduler(() => updateReply(sessionId, reply))
+  const flush = () => commits.flush()
   streamFlushes.set(sessionId, flush)
+  // 本窗口开始生成：接管会话（清除其他窗口残留的生成标记），并广播给其他窗口
+  clearRemoteStream(sessionId)
+  postChatSync({ type: 'stream-start', id: sessionId })
+  // 生成期间持有 Web Lock：窗口崩溃或被丢弃时锁由浏览器释放，其他窗口据此解除占用
+  const streamLock = acquireStreamLock(sessionId)
+  const heartbeat = window.setInterval(
+    () => postChatSync({ type: 'stream-alive', id: sessionId }),
+    REMOTE_STREAM_ALIVE_INTERVAL
+  )
 
   try {
     /** 文件失效的重发次数，与自动续写次数分开计数 */
@@ -2468,11 +2741,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               titleRequests.delete(controller)
             }
             reply = applyEvent(reply, event, Date.now(), blockIndexes)
-            if (document.visibilityState === 'hidden') {
-              flush()
-            } else {
-              frame ||= requestAnimationFrame(flush)
-            }
+            commits.schedule()
           }
           // 每次请求（首轮与每次工具往返）结束都把它自己的 usage 并入整条回答的累计值
           countUsage()
@@ -2635,7 +2904,10 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
     }
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
-    cancelAnimationFrame(frame)
+    commits.dispose()
+    window.clearInterval(heartbeat)
+    postChatSync({ type: 'stream-end', id: sessionId })
+    streamLock.release()
     // 收尾时补齐最后一次请求的用量：请求失败或中途停止也照常计费
     countUsage()
     if (totalUsage) {

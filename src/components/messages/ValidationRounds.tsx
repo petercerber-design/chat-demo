@@ -404,7 +404,7 @@ const ValidationTurnItem = ({
             <div className={clsx(styles.thinkingBody, 'ds-think-content')}>
               <Markdown
                 content={turn.thinking}
-                loading={false}
+                loading={Boolean(turn.thinkingStreaming)}
                 cacheKey={`${messageId}-validation-${index}-thinking`}
                 disableLink
               />
@@ -416,7 +416,7 @@ const ValidationTurnItem = ({
         <div className={styles.body}>
           <Markdown
             content={turn.text}
-            loading={false}
+            loading={Boolean(turn.streaming)}
             cacheKey={`${messageId}-validation-${index}-text`}
             disableLink={!answer}
           />

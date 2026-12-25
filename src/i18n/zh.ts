@@ -10,6 +10,7 @@ export const zh = {
   sessionLoadFailed: '对话加载失败，请重试',
   sessionSaveFailed: '对话或附件尚未保存到本机，关闭页面可能丢失，请重试',
   sessionDeleteFailed: '删除对话失败，请重试',
+  sessionBusyElsewhere: '该对话正在另一个窗口生成回答，请等它结束后再操作',
   settings: '设置',
   appName: 'Deepseek API',
   deleteSessionModalContentTitle: '永久删除对话',
