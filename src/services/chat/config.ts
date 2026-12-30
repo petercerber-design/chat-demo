@@ -87,7 +87,7 @@ const LEGACY_KEYS = [
 
 /** 数值参数的取值范围，读设置和写设置时统一夹取，避免手改 localStorage 写出越界值。 */
 export const MODEL_CONFIG_LIMITS = {
-  /** 输出上限的输入范围：取各服务商里最大的单次输出上限（Kimi K3.1 Pro 1,048,576） */
+  /** 输出上限的输入范围：取各服务商里最大的单次输出上限（Kimi K3 系列 1,048,576） */
   maxTokens: { min: 1, max: 1_048_576 },
   temperature: { min: 0, max: 1 },
   searchCount: SEARCH_COUNT_LIMITS,

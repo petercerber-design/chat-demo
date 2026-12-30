@@ -18,7 +18,7 @@ export type ModelOption = {
  * 可选模型及所属服务商，顺序即模型切换菜单的顺序。
  * 智谱接入 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash；GLM-5.3-FlashX 已下线，旧会话仍按原模型继续请求。
  * 百炼接入 Qwen4-Max / Qwen3.8-Max / Qwen3.8-Flash（华北2·北京，Anthropic 兼容接口）。
- * Kimi 接入 Kimi K3.1 Pro（OpenAI 兼容的 Chat Completions 接口，始终开启思考）。
+ * Kimi 接入 Kimi K3.1 Pro 与 Kimi K3.2 Flash（OpenAI 兼容的 Chat Completions 接口，始终开启思考）。
  */
 export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'deepseek', providerName: 'DeepSeek', model: 'deepseek-flash' },
@@ -30,6 +30,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   { provider: 'bailian', providerName: '百炼', model: 'qwen3.8-max' },
   { provider: 'bailian', providerName: '百炼', model: 'qwen3.8-flash' },
   { provider: 'kimi', providerName: 'Kimi', model: KIMI_MODEL },
+  { provider: 'kimi', providerName: 'Kimi', model: 'kimi-k3.2-flash' },
 ]
 
 const CHAT_MODELS: readonly string[] = MODEL_OPTIONS.map((option) => option.model)

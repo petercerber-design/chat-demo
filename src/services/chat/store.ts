@@ -452,7 +452,7 @@ const createReply = (model: ChatModel = getModelConfig().model): AssistantMessag
     role: 'assistant',
     createdAt: Date.now(),
     model,
-    // 智谱 GLM 与 Kimi K3.1 Pro 始终开启思考（模型不接受关闭），回复始终带思考过程。
+    // 智谱 GLM 与 Kimi K3 系列（K3.1 Pro / K3.2 Flash）始终开启思考（模型不接受关闭），回复始终带思考过程。
     thinking: FORCED_THINKING_PROVIDERS.has(providerOf(model)) ? true : thinking,
     search,
     prefix: true,
@@ -1520,7 +1520,7 @@ const prepareFiles = async (
   }
 }
 
-/** 始终开启思考、不能关闭的服务商：智谱 GLM 与 Kimi K3.1 Pro */
+/** 始终开启思考、不能关闭的服务商：智谱 GLM 与 Kimi（K3 系列均始终思考） */
 const FORCED_THINKING_PROVIDERS: ReadonlySet<ModelProvider> = new Set<ModelProvider>(['zhipu', 'kimi'])
 
 /**

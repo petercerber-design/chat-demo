@@ -146,7 +146,7 @@ export const zh = {
   settingsModelZhipuParseToolLite: 'Lite（免费）',
   settingsModelReasoningEffort: '推理程度',
   settingsModelReasoningEffortDescription:
-    '思考强度：max 为深度推理，high 为增强推理；DeepSeek 与百炼通过 output_config、智谱与 Kimi 通过 reasoning_effort 生效。Kimi K3.1 Pro 始终开启深度思考，无法关闭。',
+    '思考强度：max 为深度推理，high 为增强推理；DeepSeek 与百炼通过 output_config、智谱与 Kimi 通过 reasoning_effort 生效。Kimi K3.1 Pro 与 K3.2 Flash 始终开启深度思考，无法关闭；K3.2 Flash 接口支持 low / medium / high / xhigh / max 五档，官方建议日常任务使用 high 或更低的档位。',
   settingsModelReasoningEffortMax: 'max（深度推理）',
   settingsModelReasoningEffortHigh: 'high（增强推理）',
   settingsModelSearchCount: '返回条数',

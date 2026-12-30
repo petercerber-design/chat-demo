@@ -220,8 +220,8 @@ export const clampKimiMaxTokens = (maxTokens: number) =>
 
 /**
  * 组装 Kimi 请求：
- * - K3.1 Pro 始终思考、保留式思考始终开启：不传 thinking，采样参数固定也不传 temperature；
- * - 推理强度用顶层 reasoning_effort（max / high，默认 max）；
+ * - K3 系列（K3.1 Pro / K3.2 Flash）始终思考、保留式思考始终开启：不传 thinking，采样参数固定也不传 temperature；
+ * - 推理强度用顶层 reasoning_effort（应用提供 max / high，默认 max，Kimi K3 系列均支持）；
  * - max_tokens 已弃用，统一用 max_completion_tokens（思考与正文共用）；
  * - 客户端工具（web_search / fetch）声明后由应用执行，以 role: tool 回传结果；
  * - 用量在最后一个数据块（choices 为空数组）的顶层 usage 里，需开启 include_usage。

@@ -166,6 +166,20 @@ export const MODEL_INFO: Record<ChatModel, ModelInfo> = {
     cachedInputPerMillion: 1.3,
     outputPerMillion: 68,
   },
+  /**
+   * Kimi K3.2 Flash 价格（Kimi API 开放平台，人民币 / 每百万 tokens）：
+   * 输入（缓存未命中）¥2、缓存命中 ¥0.04、输出 ¥8（含思考 tokens）；
+   * 缓存写入 5 分钟档 ¥2（与输入同价，本应用不启用 1 小时档 ¥4，成本按 5m 估算）。
+   * 上下文 1,048,576；单次输出默认 131,072、最大 1,048,576（思考与正文共用，见 clampKimiMaxTokens）。
+   */
+  'kimi-k3.2-flash': {
+    contextWindow: M,
+    maxOutputTokens: 128 * K,
+    priceCurrency: 'CNY',
+    inputPerMillion: 2,
+    cachedInputPerMillion: 0.04,
+    outputPerMillion: 8,
+  },
 }
 
 /** 未记录模型的历史回复按默认 DeepSeek V4 Pro 的规格统计 */

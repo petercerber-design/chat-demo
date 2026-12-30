@@ -45,7 +45,7 @@ export type KimiUserPart =
   | { type: 'image_url'; image_url: { url: string } }
 
 /**
- * Kimi K3.1 Pro 的请求消息：
+ * Kimi K3 系列（K3.1 Pro / K3.2 Flash）的请求消息：
  * - 保留式思考始终开启：历史 assistant 消息必须原样回传 reasoning_content（含 tool_calls）；
  * - 续写：末尾 assistant 消息带 partial: true 时作为前缀，模型从该内容之后继续生成；
  *   实测 content 为空、只回传 reasoning_content 时也能从已有的思考接着想。
@@ -67,7 +67,7 @@ export type KimiChatRequest = {
   model: KimiModel
   messages: KimiMessage[]
   stream: true
-  /** 推理强度。K3.1 Pro 始终思考、不支持 thinking 参数；采样参数固定，不传 temperature */
+  /** 推理强度。K3 系列始终思考、不支持 thinking 参数；采样参数固定，不传 temperature */
   reasoning_effort: ReasoningEffort
   /** max_tokens 已弃用；K3 系列默认 131,072、最大 1,048,576，思考与正文共用同一上限 */
   max_completion_tokens: number

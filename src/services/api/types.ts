@@ -35,10 +35,11 @@ export const isBailianModel = (value: string): value is BailianModel =>
 
 /**
  * Kimi（月之暗面）模型：经 OpenAI 兼容的 Chat Completions 接口调用。
- * kimi-k3.1-pro 始终开启思考（不支持 thinking 参数）、保留式思考始终开启：
+ * kimi-k3.1-pro 与 kimi-k3.2-flash 均始终开启思考（不支持 thinking 参数）、保留式思考始终开启：
  * 多轮对话与工具往返必须把 reasoning_content 原样回传；上下文 1M，单次输出默认 131,072、最大 1,048,576。
+ * 推理强度：kimi-k3.1-pro 支持 low / high / max，kimi-k3.2-flash 支持 low / medium / high / xhigh / max。
  */
-export const KIMI_MODELS = ['kimi-k3.1-pro'] as const
+export const KIMI_MODELS = ['kimi-k3.1-pro', 'kimi-k3.2-flash'] as const
 
 export type KimiModel = (typeof KIMI_MODELS)[number]
 

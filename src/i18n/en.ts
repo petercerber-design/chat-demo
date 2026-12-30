@@ -152,7 +152,7 @@ export const en = {
   settingsModelZhipuParseToolLite: 'Lite (free)',
   settingsModelReasoningEffort: 'Reasoning effort',
   settingsModelReasoningEffortDescription:
-    'Thinking effort: max for deep reasoning, high for enhanced reasoning. Applies to DeepSeek / Bailian output_config and Zhipu / Kimi reasoning_effort. Kimi K3.1 Pro always thinks and cannot be turned off.',
+    'Thinking effort: max for deep reasoning, high for enhanced reasoning. Applies to DeepSeek / Bailian output_config and Zhipu / Kimi reasoning_effort. Kimi K3.1 Pro and K3.2 Flash always think and cannot be turned off; K3.2 Flash accepts low / medium / high / xhigh / max on the API, and high or lower is recommended for everyday tasks.',
   settingsModelReasoningEffortMax: 'max (deep reasoning)',
   settingsModelReasoningEffortHigh: 'high (enhanced reasoning)',
   settingsModelSearchCount: 'Result count',
